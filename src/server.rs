@@ -24,7 +24,7 @@ use crate::{
     cache::Cache,
     catalog::ModelList,
     config::{Auth, Config, Files, Provider, Saved},
-    console, proxy,
+    console, mcp, proxy,
     routing::{Health, provider},
     rules::Meters,
     settings,
@@ -43,6 +43,7 @@ pub struct App {
     pub health: Health,
     pub meters: Arc<Meters>,
     pub cache: Cache,
+    pub sessions: mcp::Sessions,
     pub telemetry: Telemetry,
     pub http: reqwest::Client,
     /// Failed console sign-ins by email.
@@ -64,6 +65,7 @@ impl App {
             health: Health::default(),
             meters: Arc::default(),
             cache: Cache::default(),
+            sessions: Default::default(),
             telemetry,
             http: http_client()?,
             failures: Mutex::default(),
@@ -121,6 +123,8 @@ pub enum Api {
     Transcriptions,
     Translations,
     Rerank,
+    /// Tools of MCP servers.
+    Tools,
     /// Anything else a provider offers, passed on as it is.
     Other,
 }
@@ -158,6 +162,7 @@ impl Api {
             Api::Transcriptions => "transcriptions",
             Api::Translations => "translations",
             Api::Rerank => "rerank",
+            Api::Tools => "tools",
             Api::Other => "other",
         }
     }
@@ -205,6 +210,8 @@ pub fn router(app: Arc<App>) -> Router {
         // Each provider also has an address of its own, for coding agents that sign in to it themselves.
         .nest("/{provider}", apis.merge(without_v1))
         .route("/pass/{provider}/{*path}", any(pass))
+        .route("/mcp", post(mcp))
+        .route("/mcp/{server}", post(mcp))
         .route("/healthz", get(health))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .merge(console::router(&app))
@@ -216,6 +223,10 @@ async fn pass(State(app): State<Arc<App>>, Path((name, _)): Path<(String, String
     let path = uri.path_and_query().map_or("", |p| p.as_str());
     let path = path.trim_start_matches("/pass/").split_once('/').map_or("", |(_, rest)| rest);
     proxy::pass(app, &name, path, method, headers, body).await
+}
+
+async fn mcp(State(app): State<Arc<App>>, only: Option<Path<String>>, headers: HeaderMap, body: Bytes) -> Response {
+    mcp::handle(app, only.map(|p| p.0), headers, body).await
 }
 
 async fn health(State(app): State<Arc<App>>) -> Response {
@@ -285,11 +296,15 @@ pub fn own_sign_in<'a>(provider: &Provider, has_own_address: bool, headers: &'a 
     }
 }
 
-pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (StatusCode, String)> {
-    let key = header(headers, "x-meterhouse-key")
+/// The Meterhouse key, wherever an app can put it.
+pub fn key(headers: &HeaderMap) -> Option<&str> {
+    header(headers, "x-meterhouse-key")
         .or_else(|| header(headers, "x-api-key").filter(|k| k.starts_with(KEY_PREFIX)))
-        .or_else(|| bearer(headers).filter(|k| k.starts_with(KEY_PREFIX)));
-    let Some(key) = key else {
+        .or_else(|| bearer(headers).filter(|k| k.starts_with(KEY_PREFIX)))
+}
+
+pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (StatusCode, String)> {
+    let Some(key) = key(headers) else {
         let hint = match claude_login(headers) {
             Some(_) => "Claude login received, but no Meterhouse key. Send your key in the x-meterhouse-key header",
             None if bearer(headers).is_some() => {

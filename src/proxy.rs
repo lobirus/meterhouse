@@ -64,20 +64,20 @@ struct Plan {
 }
 
 /// One request on its way through.
-struct Call {
+pub struct Call {
     app: Arc<App>,
     api: Api,
     started: Instant,
-    record: Record,
+    pub record: Record,
     /// The client wants a usage report in the stream.
     client_usage: bool,
     /// What the provider must not see. It goes back into the answer.
-    hidden: Hidden,
+    pub hidden: Hidden,
     /// These also check the answer.
-    guards: Vec<Guard>,
+    pub guards: Vec<Guard>,
     cache: Option<(Vec<u8>, Duration)>,
-    keep_days: Option<i32>,
-    running: Option<Ticket>,
+    pub keep_days: Option<i32>,
+    pub running: Option<Ticket>,
 }
 
 /// `only` is the provider whose own address the request came to.
@@ -111,7 +111,7 @@ fn session(caller: &Caller, headers: &HeaderMap) -> Option<u64> {
     Some(u64::from_be_bytes(hash[..8].try_into().expect("a hash is longer")))
 }
 
-fn new_record(caller: Caller, api: Api, headers: &HeaderMap, requested: &str, target: Target, billing: Billing) -> Record {
+pub fn new_record(caller: Caller, api: Api, headers: &HeaderMap, requested: &str, target: Target, billing: Billing) -> Record {
     Record {
         started_at: Utc::now(),
         caller,
@@ -352,8 +352,11 @@ pub async fn pass(app: Arc<App>, name: &str, path: &str, method: Method, headers
     let target = (name.to_string(), path.split('?').next().unwrap_or_default().to_string());
     let asked = format!("{name}/{}", target.1);
     let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&caller)).collect();
-    if !rules::allowed(&rules, &asked, &target) {
-        return refuse(StatusCode::FORBIDDEN, "You may not use this. Ask an administrator for access");
+    // The model is somewhere inside, or in a file sent earlier, so every model here has to be allowed.
+    let elsewhere = |m: &String| m.split_once('/').is_some_and(|(p, _)| p != name && (p == "tools" || config.providers.contains_key(p)));
+    let blocked = rules.iter().any(|r| matches!(r.what, What::Block) && !r.models.iter().all(elsewhere));
+    if blocked || !rules::allowed(&rules, &format!("{name}/\0"), &(name.into(), "\0".into())) {
+        return refuse(StatusCode::FORBIDDEN, "You may not use every model of this provider, and this kind of request does not show which one it is for");
     }
     if rules.iter().any(|r| matches!(r.what, What::Guard(_)) && r.covers(&asked, &target)) {
         return refuse(StatusCode::FORBIDDEN, "A guardrail applies to you, and it cannot check this kind of request");
@@ -395,7 +398,7 @@ pub async fn pass(app: Arc<App>, name: &str, path: &str, method: Method, headers
 type Refusal = (StatusCode, String);
 
 /// A person's sign-in to a provider.
-enum Token {
+pub enum Token {
     /// Sent by their coding agent.
     Own(String),
     /// Made with `meterhouse login`, if the provider takes those.
@@ -505,7 +508,7 @@ fn headers(provider: &Provider, to_anthropic: bool, client: &HeaderMap, own_sign
     out
 }
 
-fn secrets(provider: &Provider, token: Token) -> Result<Option<(HeaderName, Vec<HeaderValue>)>, Refusal> {
+pub fn secrets(provider: &Provider, token: Token) -> Result<Option<(HeaderName, Vec<HeaderValue>)>, Refusal> {
     let missing = |message: &str| (StatusCode::UNAUTHORIZED, message.to_string());
     let keys = || provider.key.as_deref().unwrap_or_default().split_whitespace().map(String::from).collect();
     let (name, start, keys): (_, _, Vec<String>) = match (provider.auth, token) {
@@ -543,7 +546,7 @@ fn reply(upstream: &reqwest::Response, record: &Record) -> axum::http::response:
 }
 
 impl Call {
-    fn new(app: Arc<App>, api: Api, record: Record) -> Self {
+    pub fn new(app: Arc<App>, api: Api, record: Record) -> Self {
         Self {
             app,
             api,
@@ -559,7 +562,7 @@ impl Call {
     }
 
     /// Looks through the request. What has to be hidden is replaced in `body`.
-    async fn check(&mut self, guard: &Guard, body: &mut Bytes) -> Result<(), Refusal> {
+    pub async fn check(&mut self, guard: &Guard, body: &mut Bytes) -> Result<(), Refusal> {
         let mut json: Value = serde_json::from_slice(body).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         let found = guard::look(guard, &mut json, &mut self.hidden);
         if !found.is_empty() {
@@ -605,14 +608,14 @@ impl Call {
         }
     }
 
-    fn note(&mut self, found: &[&str]) {
+    pub fn note(&mut self, found: &[&str]) {
         self.record.tags.extend(found.iter().map(|kind| format!("found:{}", kind.to_lowercase())));
         self.record.tags.sort();
         self.record.tags.dedup();
     }
 
     /// Ends a request that gets no answer from a provider.
-    fn refuse(mut self, status: StatusCode, kind: &str, message: &str) -> Response {
+    pub fn refuse(mut self, status: StatusCode, kind: &str, message: &str) -> Response {
         self.record.status = status.as_u16();
         self.record.error = Some(kind.into());
         let api = self.api;
@@ -988,14 +991,14 @@ impl Call {
     }
 
     /// Records the request. `sent` and `received` are what the provider saw and said.
-    fn finish(self, sent: Bytes, received: Bytes) {
+    pub fn finish(self, sent: Bytes, received: Bytes) {
         let Self { app, api, started, mut record, keep_days, .. } = self;
         record.duration_ms = started.elapsed().as_millis() as i32;
         let config = app.config();
         // The provider can be removed while it is still answering.
         let reports_cost = config.providers.get(&record.provider).is_some_and(|p| p.reports_cost);
         record.cost_nanousd = match record.usage.reported_cost.filter(|_| reports_cost) {
-            _ if record.cached => Some(0),
+            _ if record.cached || api == Api::Tools => Some(0),
             Some(dollars) => Some((dollars * 1e9).round() as i64),
             None => app
                 .models

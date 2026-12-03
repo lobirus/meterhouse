@@ -1,4 +1,4 @@
-import { Boxes, ChartNoAxesCombined, CreditCard, History, KeyRound, List, Network, Plug, Route, Scale, Settings, Users } from '@lucide/vue'
+import { Boxes, ChartNoAxesCombined, CreditCard, History, KeyRound, List, Network, Plug, Route, Scale, Settings, Users, Wrench } from '@lucide/vue'
 import type { Role } from './api'
 
 const all: Role[] = ['admin', 'viewer', 'manager', 'user']
@@ -28,6 +28,7 @@ export const sections = [
       { path: '/providers', title: 'Providers', icon: Plug, roles: wide, page: () => import('./pages/Providers.vue') },
       { path: '/models', title: 'Models', icon: Boxes, roles: all, page: () => import('./pages/Models.vue') },
       { path: '/names', title: 'Model names', icon: Route, roles: all, page: () => import('./pages/Names.vue') },
+      { path: '/tools', title: 'Tools', icon: Wrench, roles: all, page: () => import('./pages/Tools.vue') },
       { path: '/audit', title: 'Audit log', icon: History, roles: wide, page: () => import('./pages/Audit.vue') },
       { path: '/settings', title: 'Settings', icon: Settings, roles: ['admin'] as Role[], page: () => import('./pages/Settings.vue') },
     ],

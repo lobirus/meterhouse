@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Find, type Key, type Model, type Person, type Route, type Rule, type Team } from '../api'
+import { api, type Find, type Key, type Model, type Person, type Route, type Rule, type Team, type ToolServer } from '../api'
 import { count } from '../format'
 import type { Column, Option } from '../grid'
 import { attempt, is, notify, state } from '../state'
@@ -49,6 +49,9 @@ if (edits) attempt(async () => {
     ...[...new Set(list.map((m) => m.provider))].map((p) => ({ value: `${p}/*`, title: `Everything from ${p}` })),
     ...list.map((m) => ({ value: m.name })),
   ]
+  // MCP servers can take a moment to answer.
+  const servers = await api<ToolServer[]>('tools')
+  models.value.push(...servers.flatMap((s) => [{ value: `tools/${s.name}/*`, title: `Every tool of ${s.title}` }, ...s.tools.map((t) => ({ value: `tools/${s.name}/${t.name}` }))]))
 })
 
 const measure = (rule: Rule, n: number) => (rule.measure === 'cost' ? `$${n.toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 4 : 2 })}` : `${count(n)} ${rule.measure === 'tokens' ? 'tokens' : 'requests'}`)
@@ -180,7 +183,7 @@ const remove = () => attempt(async () => {
         <label v-if="form.kind === 'keep'" class="field"><span>Keep for (days)</span><input v-model.number="form.days" type="number" min="1" required /></label>
 
         <div class="field"><span>Applies to</span><Chips v-model="form.who" :options="people" label="Applies to" placeholder="Everyone" /></div>
-        <div class="field"><span>Models</span><Chips v-model="form.models" :options="models" free label="Models" :placeholder="['allow', 'block'].includes(form.kind) ? 'openai/*' : 'All'" /></div>
+        <div class="field"><span>Models and tools</span><Chips v-model="form.models" :options="models" free label="Models" :placeholder="['allow', 'block'].includes(form.kind) ? 'openai/*' : 'All models'" /></div>
         <label class="field"><span>Name</span><input v-model="form.title" placeholder="Optional" /></label>
         <label><input v-model="form.enabled" type="checkbox" /> On</label>
       </fieldset>

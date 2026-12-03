@@ -31,7 +31,7 @@ pub struct Rule {
     /// `team:Sales`, `person:ana@example.com`, `project:website` or `key:mh-abcd1234`. Empty means everyone.
     #[serde(default)]
     pub who: Vec<String>,
-    /// Names such as `fast`, `openai/*` or `openai/gpt-5`. Empty means every model.
+    /// Names such as `fast`, `openai/*` or `openai/gpt-5`, and tools such as `tools/github/*`. Empty means every model.
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(flatten)]
@@ -161,6 +161,9 @@ pub enum Then {
     Warn,
 }
 
+/// What the names of tools start with, where models are named too.
+pub const TOOLS: &str = "tools/";
+
 /// `*` stands for any text.
 pub fn matches(pattern: &str, text: &str) -> bool {
     let Some((start, rest)) = pattern.split_once('*') else { return pattern == text };
@@ -210,12 +213,18 @@ impl Rule {
     /// Whether `models` has this model, or the name it was asked for by.
     pub fn names(&self, requested: &str, target: &Target) -> bool {
         let target = format!("{}/{}", target.0, target.1);
-        self.models.iter().any(|m| matches(m, requested) || matches(m, &target))
+        self.same_kind(requested).any(|m| matches(m, requested) || matches(m, &target))
     }
 
-    /// Like `names`, but no models means all of them.
+    /// Like `names`, but no models means all of them. Tools always have to be named.
     pub fn covers(&self, requested: &str, target: &Target) -> bool {
-        self.models.is_empty() || self.names(requested, target)
+        self.models.is_empty() && !requested.starts_with(TOOLS) || self.names(requested, target)
+    }
+
+    /// A list of models says nothing about tools, and the other way round.
+    fn same_kind(&self, requested: &str) -> impl Iterator<Item = &String> {
+        let tool = requested.starts_with(TOOLS);
+        self.models.iter().filter(move |m| m.starts_with(TOOLS) == tool)
     }
 
     /// Adds the conditions that find this rule's requests in the record.
@@ -237,7 +246,9 @@ impl Rule {
             }
             q.push(")");
         }
-        if !self.models.is_empty() {
+        if self.models.is_empty() {
+            q.push(" AND r.api <> 'tools'");
+        } else {
             let escape = |m: &String| m.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_").replace('*', "%");
             let like: Vec<String> = self.models.iter().map(escape).collect();
             q.push(" AND (r.requested_model LIKE ANY(").push_bind(like.clone());
@@ -285,7 +296,7 @@ pub struct Used {
 /// Every rule that names allowed models has to allow this one.
 pub fn allowed(rules: &[&Rule], requested: &str, target: &Target) -> bool {
     rules.iter().all(|rule| match rule.what {
-        What::Allow => rule.names(requested, target),
+        What::Allow => rule.same_kind(requested).next().is_none() || rule.names(requested, target),
         What::Block => !rule.names(requested, target),
         _ => true,
     })

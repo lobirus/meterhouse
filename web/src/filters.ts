@@ -58,7 +58,7 @@ export function useReport() {
   const lists: [string, string][] = [
     ...(is('user') ? [] : [['user', 'Person'] as [string, string]]),
     ...(is('admin', 'viewer') ? [['team', 'Team'] as [string, string]] : []),
-    ['project', 'Project'], ['provider', 'Provider'], ['model', 'Model'], ['key', 'Key'], ['tag', 'Tag'], ['billing', 'Billing'], ['outcome', 'Result'], ['error', 'Problem'],
+    ['project', 'Project'], ['provider', 'Provider'], ['model', 'Model'], ['key', 'Key'], ['tag', 'Tag'], ['billing', 'Billing'], ['api', 'API'], ['outcome', 'Result'], ['error', 'Problem'],
   ]
   const amounts: [string, string, string, number][] = [
     ['min_cost', 'Cost at least', '$', 1e9], ['min_tokens', 'Tokens at least', '', 1], ['min_duration', 'Time at least', 'seconds', 1000],
@@ -90,6 +90,9 @@ export function useReport() {
 
 const labels: Record<string, string> = {
   '(none)': 'None', metered: 'Pay per use', seat: 'Subscription', ok: 'Done', error: 'Failed', cancelled: 'Cancelled',
+  chat: 'Chat Completions', messages: 'Messages', responses: 'Responses', embeddings: 'Embeddings', completions: 'Completions', moderations: 'Moderations',
+  images: 'Images', image_edits: 'Image edits', speech: 'Speech', transcriptions: 'Transcription', translations: 'Translation', rerank: 'Reranking',
+  tools: 'Tools', other: 'Other',
   admin: 'Administrator', viewer: 'Viewer', manager: 'Manager', user: 'User',
 }
 export const label = (value: string) => labels[value] ?? value

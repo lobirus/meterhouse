@@ -21,9 +21,13 @@ export interface Request {
 }
 export interface Provider {
   name: string; title: string; base_url: string; billing: 'metered' | 'seat'
-  auth: 'none' | 'bearer' | 'x-api-key' | 'sign-in' | 'claude-login'
-  enabled: boolean; built_in: boolean; in_file: boolean; key_in_file: boolean; has_key: boolean
+  auth: 'none' | 'bearer' | 'x-api-key' | 'api-key' | 'sign-in' | 'claude-login'
+  enabled: boolean; pass: boolean; tools: boolean; built_in: boolean; in_file: boolean; key_in_file: boolean; has_key: boolean
   problem: string | null; models: number
+}
+export interface ToolServer {
+  name: string; title: string; problem: string | null
+  tools: { name: string; description?: string; inputSchema?: { properties?: Record<string, { type?: string; description?: string }> } }[]
 }
 export interface Model { name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null }
 export interface Route {

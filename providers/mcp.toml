@@ -1,0 +1,6 @@
+# Template for an MCP server, whose tools people then find under /mcp. Set base_url.
+title = "MCP server"
+auth = "none"
+
+[endpoints]
+tools = ""

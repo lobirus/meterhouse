@@ -38,7 +38,8 @@ postgres() {
         cd "$work/postgresql-$PG"
         export MACOSX_DEPLOYMENT_TARGET=13.0
         arch "-$1" ./configure --prefix=/meterhouse-pg --without-icu --without-readline --without-zlib >/dev/null
-        arch "-$1" make -s -j8 >/dev/null
+        # Apple's linker sometimes crashes. The second try only builds what is missing.
+        arch "-$1" make -s -j8 >/dev/null || arch "-$1" make -s >/dev/null
         arch "-$1" make -s install DESTDIR="$work/out" >/dev/null
     )
     made=$work/out/meterhouse-pg

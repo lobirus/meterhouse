@@ -22,7 +22,7 @@ use crate::{
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
 
 /// Definitions that only make sense once a `base_url` is given.
-const TEMPLATES: [&str; 4] = ["vllm", "sglang", "generic", "azure"];
+const TEMPLATES: [&str; 5] = ["vllm", "sglang", "generic", "azure", "mcp"];
 
 pub struct Config {
     pub listen: String,
@@ -351,6 +351,10 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
 
     let mut providers = BTreeMap::new();
     for (name, table) in tables {
+        // Rules tell tools from models by this.
+        if name == "tools" {
+            bail!("a provider cannot be named tools");
+        }
         let mut p: Provider =
             toml::Value::Table(table).try_into().with_context(|| format!("provider {name:?}"))?;
         p.key = p.key_env.as_deref().and_then(|env| secrets.get(env));

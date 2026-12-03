@@ -21,6 +21,8 @@ pub struct Filter {
     target: Vec<String>,
     key: Vec<String>,
     tag: Vec<String>,
+    /// Calls to tools only count when they are asked for.
+    api: Vec<String>,
     billing: Vec<String>,
     outcome: Vec<String>,
     error: Vec<String>,
@@ -154,6 +156,7 @@ fn grouping(by: &str) -> Result<(&'static str, String)> {
         "target" => TARGET,
         "key" => "k.prefix",
         "billing" => "r.billing",
+        "api" => "r.api",
         "outcome" => "r.outcome",
         "error" => ERROR,
         // A request with several tags counts under each of them.
@@ -172,8 +175,11 @@ impl Filter {
         Self { to: Some(to), ..Self::since(from) }
     }
 
-    fn apply<'a>(&'a self, q: &mut QueryBuilder<'a, Postgres>, scope: Scope) {
+    fn apply<'a>(&'a self, q: &mut QueryBuilder<'a, Postgres>, scope: Scope, by: &str) {
         q.push(" WHERE true");
+        if self.api.is_empty() && by != "api" {
+            q.push(" AND r.api <> 'tools'");
+        }
         if let Some(user) = scope.user {
             q.push(" AND r.user_id = ").push_bind(user);
         }
@@ -194,6 +200,7 @@ impl Filter {
             ("r.model", &self.model),
             (TARGET, &self.target),
             ("k.prefix", &self.key),
+            ("r.api", &self.api),
             ("r.billing", &self.billing),
             ("r.outcome", &self.outcome),
             (ERROR, &self.error),
@@ -228,7 +235,7 @@ impl Filter {
 pub async fn usage(db: &PgPool, by: &str, filter: &Filter, scope: Scope) -> Result<Vec<UsageRow>> {
     let (column, join) = grouping(by)?;
     let mut q = QueryBuilder::new(format!("SELECT {column} AS name, {METRICS} {TABLES} {join}"));
-    filter.apply(&mut q, scope);
+    filter.apply(&mut q, scope, by);
     q.push(" GROUP BY 1 ORDER BY cost_nanousd DESC, requests DESC");
     Ok(q.build_query_as().fetch_all(db).await?)
 }
@@ -250,7 +257,7 @@ pub async fn trend(
     // Browsers know some time zones under names that PostgreSQL does not.
     q.push("(SELECT coalesce((SELECT name FROM pg_timezone_names WHERE name = ").push_bind(zone).push("), 'UTC'))");
     q.push(format!("), 'YYYY-MM-DD\"T\"HH24:MI') AS at, {column} AS name, {METRICS} {TABLES} {join}"));
-    filter.apply(&mut q, scope);
+    filter.apply(&mut q, scope, by);
     q.push(" GROUP BY 1, 2 ORDER BY 1, 2");
     Ok(q.build_query_as().fetch_all(db).await?)
 }
@@ -277,7 +284,7 @@ pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, scope: Scope) -
             r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.cost_nanousd, r.first_byte_ms, r.duration_ms
          {TABLES}"
     ));
-    filter.apply(&mut q, scope);
+    filter.apply(&mut q, scope, "");
     q.push(format!(" ORDER BY {column} {order} NULLS LAST, r.id {order} LIMIT "));
     q.push_bind(page.limit.clamp(1, 10_000)).push(" OFFSET ").push_bind(page.offset.max(0));
     Ok(q.build_query_as().fetch_all(db).await?)

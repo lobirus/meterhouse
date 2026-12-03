@@ -94,6 +94,18 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             r.headers_mut().insert("anthropic-ratelimit-unified-status", "allowed".parse().unwrap());
             r
         }
+        // An MCP server that forgets its session once.
+        "/mcp" if request["method"] == "initialize" => {
+            ([("mcp-session-id", format!("s{}", log.lock().unwrap().len()))], axum::Json(json!({"id": 1, "result": {}}))).into_response()
+        }
+        "/mcp" if request["id"].is_null() => StatusCode::ACCEPTED.into_response(),
+        "/mcp" if request["method"] == "tools/list" => {
+            axum::Json(json!({"id": 1, "result": {"tools": [{"name": "find"}, {"name": "erase"}]}})).into_response()
+        }
+        "/mcp" if headers["mcp-session-id"] == "gone" => StatusCode::NOT_FOUND.into_response(),
+        "/mcp" => sse(&format!("data: {}\n\ndata: {}\n\n", json!({"method": "notifications/progress"}),
+            json!({"id": 1, "result": {"content": [{"type": "text", "text": format!("{} is bela@example.com", request["params"]["arguments"])}]}}))),
+        "/open/files" => axum::Json(json!({"key": headers["authorization"].to_str().unwrap()})).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -630,4 +642,88 @@ async fn rules_limit_people_and_protect_data() {
     let first = say("keys/m", "same", false).await.unwrap();
     assert_eq!(first.headers()["x-meterhouse-cache"], "hit");
     assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer good");
+}
+
+#[tokio::test]
+async fn tools_follow_rules_and_keys_can_manage() {
+    let rules = r#"
+        [[rules]]
+        kind = "block"
+        models = ["tools/crm/erase", "part/secret"]
+        [[rules]]
+        kind = "allow"
+        models = ["priced/*", "open/*", "part/*"]
+        [[rules]]
+        kind = "guard"
+        models = ["tools/*"]
+        find = ["email"]
+        answers = true
+    "#;
+    let g = Gateway::with("tools", rules).await;
+    let up = g.up.clone();
+    let admin = join(&g, &String::from_utf8(meterhouse(&g.config, &["setup"]).stdout).unwrap(), "boss@example.com").await;
+    let add = async |name: &str, settings: Value| {
+        admin.send("PUT", &format!("providers/{name}"), json!({"settings": settings, "key": "tool-secret"})).await
+    };
+    assert_eq!(add("crm", json!({"template": "mcp", "base_url": format!("{up}/mcp")})).await.0, 200);
+    assert_eq!(add("tools", json!({"template": "mcp", "base_url": "http://x"})).await.0, 400, "rules tell tools by that name");
+
+    let ask = async |path: &str, method: &str, params: Value| {
+        let body = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+        let reply: Value = g.post(path, body).bearer_auth(&g.key).send().await.unwrap().json().await.unwrap();
+        assert_eq!(reply["id"], 7);
+        reply["result"].clone()
+    };
+    assert_eq!(g.post("/mcp", json!({"id": 1, "method": "ping"})).send().await.unwrap().status(), 401);
+    let tools = ask("/mcp", "tools/list", json!({})).await;
+    assert_eq!(tools, json!({"tools": [{"name": "crm__find"}]}), "what is blocked is not there");
+    let found = ask("/mcp", "tools/call", json!({"name": "crm__find", "arguments": {"name": "ana@example.com"}})).await;
+    assert_eq!(found["content"][0]["text"], r#"{"name":"ana@example.com"} is [EMAIL_2]"#);
+    let sent = g.seen().last().unwrap().clone();
+    assert_eq!(sent.headers["authorization"], "Bearer tool-secret");
+    assert!(String::from_utf8_lossy(&sent.body).contains("[EMAIL_1]"));
+    assert_eq!(ask("/mcp/crm", "tools/call", json!({"name": "erase"})).await["isError"], true);
+    assert_eq!(g.seen().last().unwrap().body, sent.body, "nothing was sent");
+
+    // Without a managing key, the API stays closed.
+    let usage = json!({"name": "api", "arguments": {"method": "GET", "path": "/api/usage?by=api"}});
+    assert_eq!(ask("/mcp/meterhouse", "tools/call", usage.clone()).await["isError"], true);
+    let made = admin.send("POST", "keys", json!({"manages": true})).await.1;
+    let key = made["key"].as_str().unwrap();
+    let body = json!({"id": 1, "method": "tools/call", "params": usage});
+    let reply = g.post("/mcp/meterhouse", body).bearer_auth(key).send().await.unwrap().text().await.unwrap();
+    assert!(reply.contains(r#"\"name\":\"tools\""#), "{reply}");
+
+    // The rest of a provider's API, unless it is a way around a rule.
+    let get = async |path: &str| g.http.get(format!("{}/pass/{path}", g.url)).bearer_auth(&g.key).send().await.unwrap();
+    assert_eq!(get("open/files").await.status(), 404);
+    for name in ["open", "part"] {
+        let settings = json!({"template": "generic", "base_url": format!("{up}/open")});
+        assert_eq!(add(name, settings).await.0, 200);
+    }
+    assert_eq!(get("open/files").await.status(), 403, "it is off");
+    assert_eq!(add("open", json!({"pass": true})).await.0, 200);
+    assert_eq!(add("part", json!({"pass": true})).await.0, 200);
+    assert_eq!(get("open/files").await.json::<Value>().await.unwrap()["key"], "Bearer tool-secret");
+    assert_eq!(get("part/files").await.status(), 403, "one of its models is blocked");
+
+    // A company's sign-in service adds people and takes their access away.
+    let scim = async |method: &str, path: &str, body: Value| {
+        let request = g.http.request(method.parse().unwrap(), format!("{}/api/scim/v2/{path}", g.url)).bearer_auth(key);
+        let r = request.header("content-type", "application/scim+json").body(body.to_string()).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap_or_default())
+    };
+    let anna = scim("GET", "Users?filter=userName%20eq%20%22Anna@example.com%22", Value::Null).await.1["Resources"][0].clone();
+    assert_eq!((&anna["userName"], &anna["active"]), (&json!("anna@example.com"), &json!(true)));
+    let id = anna["id"].as_str().unwrap();
+    assert_eq!(g.chat("priced/m", false).await.status(), 200);
+    let off = json!({"Operations": [{"op": "Replace", "path": "active", "value": "False"}]});
+    assert_eq!(scim("PATCH", &format!("Users/{id}"), off).await.1["active"], false);
+    assert_eq!(g.chat("priced/m", false).await.status(), 401);
+    assert_eq!(scim("PUT", &format!("Users/{id}"), json!({"userName": "anna@example.com", "active": true})).await.1["active"], true);
+    assert_eq!(g.chat("priced/m", false).await.status(), 200);
+    assert_eq!(scim("POST", "Users", json!({"userName": "new@example.com"})).await.0, 201);
+    assert_eq!(scim("POST", "Users", json!({"userName": "new@example.com"})).await.0, 409);
+    assert_eq!(scim("GET", "Users?count=1", Value::Null).await.1["totalResults"], 3);
+    assert_eq!(scim("DELETE", "Users/999", Value::Null).await.0, 404);
 }

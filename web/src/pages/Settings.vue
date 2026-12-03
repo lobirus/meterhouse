@@ -37,7 +37,7 @@ const sections: Section[] = [
     ],
   },
   {
-    id: 'sso', title: 'Single sign-on', about: 'People sign in with their company account. Works with Microsoft Entra, Google, Okta, Keycloak and anything else that speaks OpenID Connect.', test: 'Check the address', fields: [
+    id: 'sso', title: 'Single sign-on', about: 'People sign in with their company account. Works with Microsoft Entra, Google, Okta, Keycloak and anything else that speaks OpenID Connect. To also add and disable people automatically, point its provisioning (SCIM) at ' + location.origin + '/api/scim/v2, with a key of an administrator that can manage Meterhouse.', test: 'Check the address', fields: [
       { id: 'issuer', title: 'Issuer address', placeholder: 'https://login.microsoftonline.com/your-tenant-id/v2.0' },
       { id: 'client_id', title: 'Client ID' },
       { id: 'client_secret', title: 'Client secret', type: 'secret' },
@@ -141,8 +141,6 @@ nav a { padding: 7px 10px; border-radius: var(--radius); color: var(--ink-2); fo
 nav a:hover { background: var(--hover); color: var(--ink); }
 nav a[aria-current] { background: var(--accent-wash); color: var(--accent); }
 .card { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-.check { display: flex; gap: 8px; align-items: baseline; }
-.check small { display: block; color: var(--ink-2); }
 @media (max-width: 760px) {
   .split { grid-template-columns: minmax(0, 1fr); }
   nav { display: flex; flex-wrap: wrap; }

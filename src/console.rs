@@ -23,13 +23,13 @@ use serde_json::{Value, json};
 use crate::{
     audit,
     config::{self, Auth, Billing},
-    notify, options,
+    mcp, notify, options,
     people::{self, Me, Role},
     report::{self, Filter, Page},
     routing::Route,
     rules::{Each, Rule, What},
     server::{App, bearer},
-    settings, sign_in, sso,
+    scim, settings, sign_in, sso,
     store::{Caller, KEY_PREFIX, KeySettings},
     telemetry,
 };
@@ -99,7 +99,7 @@ impl FromRequestParts<Arc<App>> for Admin {
 }
 
 /// Settings can hold secrets, so only administrators see them.
-struct Owner(Me);
+pub struct Owner(pub Me);
 
 impl FromRequestParts<Arc<App>> for Owner {
     type Rejection = Problem;
@@ -137,6 +137,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/audit", get(audit_log))
         .route("/api/rules", get(rules).post(add_rule))
         .route("/api/rules/{id}", put(change_rule).delete(remove_rule))
+        .nest("/api/scim/v2", scim::router())
         .route("/api/teams", get(teams).post(add_team))
         .route("/api/teams/{id}", put(rename_team).delete(remove_team))
         .route("/api/people", get(list_people).post(add_person))
@@ -144,6 +145,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/people/{id}/link", post(person_link))
         .route("/api/providers", get(providers))
         .route("/api/providers/{name}", put(change_provider).delete(remove_provider))
+        .route("/api/tools", get(tools))
         .route("/api/routes", get(routes))
         .route("/api/routes/{name}", put(set_route))
         .route("/api/subscriptions", get(subscriptions))
@@ -155,7 +157,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
 
 async fn page(method: Method, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if method != Method::GET || path.starts_with("api/") || path.starts_with("v1/") {
+    if method != Method::GET || ["api/", "v1/", ".well-known/"].iter().any(|own| path.starts_with(own)) {
         return (StatusCode::NOT_FOUND, Json(json!({"error": {"message": "There is nothing at this address"}}))).into_response();
     }
     // The console's own addresses, such as /keys, all load the same page.
@@ -532,6 +534,9 @@ struct ProviderRow<'a> {
     auth: Auth,
     billing: Billing,
     enabled: bool,
+    pass: bool,
+    /// It has tools instead of models.
+    tools: bool,
     built_in: bool,
     in_file: bool,
     key_in_file: bool,
@@ -549,6 +554,8 @@ async fn providers(State(app): State<Arc<App>>, _: Admin) -> Reply {
         auth: p.auth,
         billing: p.billing,
         enabled: p.enabled,
+        pass: p.pass,
+        tools: mcp::is_server(p),
         built_in: config::is_built_in(name),
         in_file: p.in_file,
         key_in_file: p.key_in_file,
@@ -582,6 +589,17 @@ async fn remove_provider(State(app): State<Arc<App>>, _: Admin, Path(name): Path
     settings::remove_provider(&app.store, &name).await?;
     app.reload().await?;
     DONE
+}
+
+/// Every MCP server with its tools.
+async fn tools(State(app): State<Arc<App>>, me: Me) -> Reply {
+    let config = app.config();
+    let found = mcp::all(&app, &config, me.id, &HeaderMap::new(), None).await;
+    let rows = found.into_iter().map(|(name, tools)| {
+        let problem = tools.as_ref().err().cloned();
+        json!({"name": name, "title": config.providers[&name].title, "tools": tools.unwrap_or_default(), "problem": problem})
+    });
+    Ok(Json(rows.collect()))
 }
 
 async fn routes(State(app): State<Arc<App>>, _: Me) -> Reply {

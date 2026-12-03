@@ -59,7 +59,7 @@ const columns: Column<Request>[] = [
   { id: 'attempts', title: 'Providers tried', type: 'number', value: (r) => r.attempts, width: 130, hidden: true },
   { id: 'status', title: 'Status code', type: 'number', value: (r) => r.status, width: 110, hidden: true },
   { id: 'error', title: 'Problem', value: (r) => r.error, width: 200, hidden: true },
-  { id: 'api', title: 'API', value: (r) => r.api, width: 100, hidden: true },
+  { id: 'api', title: 'API', value: (r) => label(r.api), width: 130, hidden: true },
 ]
 const totals = computed(() => ({
   input_tokens: usage.value.input_tokens, cache_read_tokens: usage.value.cache_read_tokens, cache_write_tokens: usage.value.cache_write_tokens,
