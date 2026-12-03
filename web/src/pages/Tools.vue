@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, type Named, type ToolServer } from '../api'
 import { lastMonth } from '../filters'
 import type { Column } from '../grid'
 import { usageColumns } from '../metrics'
-import { attempt, is } from '../state'
+import { attempt, is, notify } from '../state'
 import Drawer from '../ui/Drawer.vue'
 import Grid from '../ui/Grid.vue'
 import ProviderTable from '../ui/ProviderTable.vue'
@@ -12,20 +13,42 @@ import Setup from '../ui/Setup.vue'
 
 type Row = ToolServer['tools'][number] & { id: string; server: string; usage?: Named }
 const rows = ref<Row[]>()
-const problems = ref<string[]>([])
+const servers = ref<ToolServer[]>([])
+const own = computed(() => servers.value.filter((s) => s.own_account))
+const problems = computed(() => servers.value.flatMap((s) => (s.problem && !s.own_account ? [s.problem] : [])))
 const open = ref<Row>()
 const connecting = ref(false)
 const table = ref<{ add: () => void }>()
 
 async function load() {
-  const [servers, usage] = await Promise.all([api<ToolServer[]>('tools'), api<Named[]>(`usage?by=target&api=tools&${lastMonth()}`)])
-  problems.value = servers.flatMap((s) => (s.problem ? [s.problem] : []))
-  rows.value = servers.flatMap((s) => s.tools.map((t) => {
+  const [list, usage] = await Promise.all([api<ToolServer[]>('tools'), api<Named[]>(`usage?by=target&api=tools&${lastMonth()}`)])
+  servers.value = list
+  rows.value = list.flatMap((s) => s.tools.map((t) => {
     const id = `${s.name}/${t.name}`
     return { ...t, id, server: s.name, usage: usage.find((u) => u.name === id) }
   }))
 }
-attempt(load)
+
+// People come back here from the sign-in page of a server.
+const route = useRoute()
+const router = useRouter()
+const { code, state, iss, error, error_description } = route.query
+if (state) {
+  router.replace({ query: {} })
+  attempt(async () => {
+    const { name } = await api<{ name: string }>('tools/sign-in', 'POST', { code: code ?? '', state, iss, error, error_description })
+    notify(`Signed in to ${name}`)
+  }).finally(() => attempt(load))
+} else {
+  attempt(load)
+}
+const signIn = (s: ToolServer) => attempt(async () => {
+  location.href = (await api<{ link: string }>(`tools/${s.name}/sign-in`, 'POST')).link
+})
+const signOut = (s: ToolServer) => attempt(async () => {
+  await api(`tools/${s.name}/sign-in`, 'DELETE')
+  await load()
+})
 
 const columns: Column<Row>[] = [
   { id: 'name', title: 'Tool', value: (t) => t.name, width: 220 },
@@ -51,6 +74,16 @@ const json = JSON.stringify({ mcpServers: { meterhouse: { type: 'http', url: add
   </div>
 
   <ProviderTable v-if="is('admin', 'viewer')" ref="table" tools @changed="attempt(load)" />
+  <section v-if="own.length" class="own">
+    <h2>Your accounts</h2>
+    <div v-for="s in own" :key="s.name">
+      <strong>{{ s.title }}</strong>
+      <span v-if="!s.signed_in" class="status">Not signed in</span>
+      <span v-else class="status" :class="s.problem ? 'warn' : 'good'">{{ s.problem ?? 'Signed in' }}</span>
+      <button v-if="s.signed_in && !s.problem" class="link" @click="signOut(s)">Sign out</button>
+      <button v-else class="link" @click="signIn(s)">Sign in</button>
+    </div>
+  </section>
   <p v-for="p in problems" :key="p" class="status warn problem">{{ p }}</p>
   <h2 v-if="is('admin', 'viewer')">Every tool</h2>
   <Grid name="Tools" :columns="columns" :rows="rows" :id="(t) => t.id" sort="server" opens :current="open?.id" @open="open = open?.id === $event.id ? undefined : $event" @refresh="attempt(load)">
@@ -84,6 +117,9 @@ const json = JSON.stringify({ mcpServers: { meterhouse: { type: 'http', url: add
 <style scoped>
 .problem { margin: 12px 0; }
 h2 { margin: 24px 0 10px; }
+.own { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.own h2 { margin: 0 0 6px; }
+.own div { display: grid; grid-template-columns: 220px 1fr auto; align-items: center; gap: 16px; padding: 6px 0; }
 .text { white-space: pre-line; }
 h3 + * { margin-top: 8px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }

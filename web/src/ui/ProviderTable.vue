@@ -13,7 +13,7 @@ const props = defineProps<{ plain?: boolean; tools?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const providers = ref<Row[]>()
 const editing = ref<Provider | 'new'>()
-const form = ref({ template: 'vllm', name: '', base_url: '', key: '', input: '', output: '', pass: false })
+const form = ref({ template: 'vllm', name: '', base_url: '', key: '', input: '', output: '', pass: false, own: false, client: '' })
 
 async function load() {
   const [list, usage] = await Promise.all([api<Provider[]>('providers'), api<Named[]>(`usage?by=provider&${props.tools ? 'api=tools&' : ''}${lastMonth()}`)])
@@ -49,10 +49,12 @@ const all: Column<Row>[] = [
 
 const left = props.plain ? ['title', 'status', 'models', 'order', 'action'] : props.tools ? ['title', 'status', 'requests', 'errors', 'order', 'action'] : all.map((c) => c.id)
 const columns = all.filter((c) => left.includes(c.id))
+/** Where people come back to after signing in. */
+const back = `${location.origin}/tools`
 const what = props.tools ? 'Add an MCP server' : 'Add your own server'
 
 function edit(p: Provider | 'new') {
-  form.value = { template: props.tools ? 'mcp' : 'vllm', name: '', base_url: p === 'new' ? '' : p.base_url, key: '', input: '', output: '', pass: p !== 'new' && p.pass }
+  form.value = { template: props.tools ? 'mcp' : 'vllm', name: '', base_url: p === 'new' ? '' : p.base_url, key: '', input: '', output: '', pass: p !== 'new' && p.pass, own: false, client: '' }
   editing.value = p
 }
 
@@ -72,6 +74,7 @@ function submit() {
   if (p === 'new') {
     const settings: Record<string, unknown> = { template: f.template, title: f.name, base_url: f.base_url }
     if (f.input && f.output) settings.default_price = { input: Number(f.input), output: Number(f.output) }
+    if (f.own) Object.assign(settings, { auth: 'sign-in', ...(f.client && { client_id: f.client }) })
     const name = f.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     if (providers.value?.some((x) => x.name === name)) return notify('That name is taken')
     return save(name, settings, f.key || undefined)
@@ -114,11 +117,19 @@ const remove = (p: Provider) => attempt(async () => {
         <span>Address</span>
         <input v-model="form.base_url" type="url" :placeholder="places[form.template] ?? 'http://gpu1:8000/v1'" required :disabled="editing !== 'new' && editing.in_file" />
       </label>
-      <label v-if="editing === 'new' || !seat(editing)" class="field">
-        <span>API key</span>
+      <label v-if="editing === 'new' && tools" class="field">
+        <span>Account</span>
+        <select v-model="form.own"><option :value="false">One for everyone</option><option :value="true">Everyone signs in to their own</option></select>
+      </label>
+      <label v-if="editing === 'new' && form.own" class="field">
+        <span>Client ID</span><input v-model="form.client" />
+        <small>Only for servers that let in no app they don't know, such as GitHub. Register Meterhouse there, with the address {{ back }}</small>
+      </label>
+      <label v-if="editing === 'new' ? !form.own || form.client : !seat(editing)" class="field">
+        <span>{{ form.own ? 'Client secret' : 'API key' }}</span>
         <input v-model="form.key" type="password" autocomplete="off" :disabled="editing !== 'new' && editing.key_in_file" :required="editing !== 'new' && !!editing.problem" :placeholder="editing !== 'new' && editing.has_key ? 'Saved. Type a new one to replace it' : ''" />
         <small v-if="editing === 'new' && form.template === 'vertex'">The whole JSON file of a service account</small>
-        <small v-else-if="editing === 'new' && form.template !== 'azure'">Only if your server asks for one</small>
+        <small v-else-if="editing === 'new' && form.template !== 'azure' && !form.own">Only if your server asks for one</small>
         <small v-else-if="editing !== 'new' && editing.key_in_file">Set in secrets.env</small>
       </label>
       <label v-if="editing !== 'new' && !tools && !seat(editing)" class="check">

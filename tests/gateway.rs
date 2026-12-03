@@ -100,6 +100,29 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             r.headers_mut().insert("anthropic-ratelimit-unified-status", "allowed".parse().unwrap());
             r
         }
+        // An MCP server that people sign in to, and its sign-in service.
+        "/own" if headers.get("authorization").is_none_or(|a| a != "Bearer own-second") => {
+            (StatusCode::UNAUTHORIZED, [("www-authenticate", r#"Bearer scope="read""#)]).into_response()
+        }
+        "/own" if request["method"] == "tools/list" => axum::Json(json!({"id": 1, "result": {"tools": [{"name": "mine"}]}})).into_response(),
+        "/own" => axum::Json(json!({"id": 1, "result": {}})).into_response(),
+        "/.well-known/oauth-authorization-server" => {
+            let site = format!("http://{}", headers["host"].to_str().unwrap());
+            axum::Json(json!({"authorization_endpoint": format!("{site}/own/authorize"), "token_endpoint": format!("{site}/own/token"),
+                "registration_endpoint": format!("{site}/own/register"), "scopes_supported": ["read", "offline_access"]})).into_response()
+        }
+        "/own/register" => axum::Json(json!({"client_id": "mh-client"})).into_response(),
+        "/own/token" => {
+            let form = String::from_utf8(log.lock().unwrap().last().unwrap().body.to_vec()).unwrap();
+            assert!(form.contains("client_id=mh-client") && form.contains("resource=http"), "{form}");
+            match form.contains("refresh_token=again") {
+                true => axum::Json(json!({"access_token": "own-second", "expires_in": 3600})).into_response(),
+                false if form.contains("code=good") && form.contains("code_verifier=") => {
+                    axum::Json(json!({"access_token": "own-first", "refresh_token": "again", "expires_in": 0})).into_response()
+                }
+                false => (StatusCode::BAD_REQUEST, axum::Json(json!({"error": "invalid_grant"}))).into_response(),
+            }
+        }
         // An MCP server that forgets its session once.
         "/mcp" if request["method"] == "initialize" => {
             ([("mcp-session-id", format!("s{}", log.lock().unwrap().len()))], axum::Json(json!({"id": 1, "result": {}}))).into_response()
@@ -803,6 +826,31 @@ async fn tools_follow_rules_and_keys_can_manage() {
     let sent = g.seen().last().unwrap().clone();
     assert_eq!(ask("/mcp/crm", "tools/call", json!({"name": "erase"})).await["isError"], true);
     assert_eq!(g.seen().last().unwrap().body, sent.body, "nothing was sent");
+
+    // People sign in to some servers themselves.
+    let settings = json!({"template": "mcp", "base_url": format!("{up}/own"), "auth": "sign-in"});
+    assert_eq!(admin.send("PUT", "providers/wiki", json!({"settings": settings})).await.0, 200);
+    let start = async || {
+        let link = admin.send("POST", "tools/wiki/sign-in", json!({})).await.1["link"].as_str().unwrap().to_string();
+        assert!(link.contains("/own/authorize?") && link.contains("scope=read+offline_access") && link.contains("code_challenge="), "{link}");
+        link.split("state=").nth(1).unwrap().split('&').next().unwrap().to_string()
+    };
+    let wiki = async || admin.get("tools").await.as_array().unwrap().iter().find(|s| s["name"] == "wiki").unwrap().clone();
+    let state = start().await;
+    assert_eq!(admin.send("POST", "tools/sign-in", json!({"state": state, "code": "bad"})).await.0, 400);
+    assert_eq!(admin.send("POST", "tools/sign-in", json!({"state": state, "code": "good"})).await.0, 400, "each attempt counts once");
+    let state = start().await;
+    assert_eq!(admin.send("POST", "tools/sign-in", json!({"state": state, "code": "good", "iss": "http://evil"})).await.0, 400);
+    assert_eq!(wiki().await["signed_in"], false);
+    let state = start().await;
+    assert_eq!(admin.send("POST", "tools/sign-in", json!({"state": state, "code": "good"})).await.1["name"], "wiki");
+    assert_eq!(wiki().await["tools"], json!([{"name": "mine"}]), "with a renewed token");
+    let other = ask("/mcp/wiki", "tools/call", json!({"name": "mine"})).await;
+    assert!(other["content"][0]["text"].as_str().unwrap().starts_with("Sign in to"), "{other}");
+    // Whoever takes over the name does not get the sign-ins.
+    assert_eq!(admin.send("PUT", "providers/wiki", json!({"settings": {"base_url": format!("{up}/mcp")}})).await.0, 200);
+    assert!(wiki().await["problem"].as_str().unwrap().starts_with("Sign in to"));
+    assert_eq!(admin.send("DELETE", "tools/wiki/sign-in", json!({})).await.0, 200);
 
     // Without a managing key, the API stays closed.
     let usage = json!({"name": "api", "arguments": {"method": "GET", "path": "/api/usage?by=api"}});

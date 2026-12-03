@@ -45,7 +45,7 @@ fn without_secrets(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, value) in fields.iter_mut() {
-                if ["key", "current", "new", "token", "secret"].contains(&name.as_str()) || SECRETS.contains(&name.as_str()) {
+                if ["key", "current", "new", "token", "secret", "code", "state"].contains(&name.as_str()) || SECRETS.contains(&name.as_str()) {
                     *value = "(hidden)".into();
                 }
                 without_secrets(value);

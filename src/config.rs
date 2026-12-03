@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     https::Https,
+    mcp,
     options::{self, Options},
     routing::Route,
     rules::Rule,
@@ -180,8 +181,10 @@ pub struct Provider {
     pub base_url: String,
     pub auth: Auth,
     pub key_env: Option<String>,
-    /// Where people sign in, for `auth = "sign-in"`.
+    /// Where people sign in, for `auth = "sign-in"`. MCP servers say it themselves.
     pub sign_in_url: Option<String>,
+    /// For MCP servers that only let in apps they know. The key is the client secret.
+    pub client_id: Option<String>,
     /// Reports how much of a person's subscription is used.
     pub limits_url: Option<String>,
     #[serde(default = "metered")]
@@ -239,7 +242,7 @@ impl Provider {
         match (self.auth, &self.key, &self.key_env) {
             (Auth::Bearer | Auth::XApiKey | Auth::ApiKey | Auth::Google, None, Some(env)) => Some(format!("needs {env}")),
             (Auth::Bearer | Auth::XApiKey | Auth::ApiKey | Auth::Google, None, None) => Some("needs key_env".into()),
-            (Auth::SignIn, ..) if self.sign_in_url.is_none() => Some("needs sign_in_url".into()),
+            (Auth::SignIn, ..) if self.sign_in_url.is_none() && !mcp::is_server(self) => Some("needs sign_in_url".into()),
             _ => None,
         }
     }

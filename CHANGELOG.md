@@ -5,7 +5,7 @@
 - **Budgets and limits** for teams, people, projects and keys, in dollars, tokens or requests. **Allowed and blocked models.**
 - **Guardrails** hide personal data and secrets from providers, or stop requests by words, a policy or a service of your own.
 - **Teams and managers**, single sign-on with OpenID Connect, SCIM, and an audit log.
-- **MCP tools** of all your servers at one address, with keys, rules and records.
+- **MCP tools** of all your servers at one address, with keys, rules and records. People can sign in to a server with their own account.
 - **29 more providers**, among them Google, Vertex AI, Azure, Bedrock, Mistral, Groq, DeepSeek, xAI and Ollama. Prices come from models.dev where a provider does not publish them.
 - **More APIs:** images, speech, transcription, reranking, moderation, the Realtime API, and anything else a provider has through `/pass`.
 - Codex and other apps that use the Responses API work with every model.

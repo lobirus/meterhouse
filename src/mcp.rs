@@ -20,6 +20,7 @@ use crate::{
     routing::provider,
     rules::{self, Rule, TOOLS, What},
     server::{Api, App, authenticate, error, key},
+    sign_in as account,
     sse,
     store::{Caller, Outcome, hash},
 };
@@ -137,7 +138,7 @@ pub async fn all(app: &App, config: &Config, user: i64, headers: &HeaderMap, onl
     let servers = config.providers.iter().filter(|(name, p)| is_server(p) && p.problem().is_none() && only.is_none_or(|o| o == *name));
     join_all(servers.map(|(name, provider)| async move {
         let tools = async {
-            let key = sign_in(name, provider, user, headers)?;
+            let key = sign_in(app, name, provider, user, headers).await?;
             let mut tools = vec![];
             let mut params = json!({});
             // Long lists come in pages.
@@ -160,7 +161,7 @@ pub async fn all(app: &App, config: &Config, user: i64, headers: &HeaderMap, onl
 async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, tool: &str, mut arguments: Value) -> Result<Value, String> {
     let config = app.config();
     let provider = server(&config, name)?;
-    let key = sign_in(name, provider, caller.user_id, headers)?;
+    let key = sign_in(app, name, provider, caller.user_id, headers).await?;
     let asked = format!("{TOOLS}{name}/{tool}");
     let target = (name.to_string(), tool.to_string());
     let record = new_record(caller.clone(), Api::Tools, headers, &asked, target.clone(), provider.billing);
@@ -268,12 +269,14 @@ fn put_back(value: &mut Value, texts: &Value) {
 
 type Key = Option<(HeaderName, HeaderValue)>;
 
-/// People can send their own sign-in to a server, such as `x-mcp-github-authorization`. Otherwise everyone shares one.
-fn sign_in(name: &str, provider: &Provider, user: i64, headers: &HeaderMap) -> Result<Key, String> {
+/// People can send their own sign-in to a server, such as `x-mcp-github-authorization`.
+/// Otherwise it is the one they saved, or the one that everyone shares.
+async fn sign_in(app: &App, name: &str, provider: &Provider, user: i64, headers: &HeaderMap) -> Result<Key, String> {
     if let Some(own) = headers.get(format!("x-mcp-{name}-authorization")) {
         return Ok(Some((header::AUTHORIZATION, own.clone())));
     }
-    let keys = secrets(provider, Token::Saved(None)).map_err(|(_, problem)| problem)?;
+    let token = account::token(app, user, name, provider).await.map_err(|(_, problem)| problem)?;
+    let keys = secrets(provider, Token::Saved(token)).map_err(|(_, problem)| problem)?;
     Ok(keys.map(|(name, keys)| (name, keys[user as usize % keys.len()].clone())))
 }
 
@@ -294,7 +297,14 @@ async fn ask(app: &App, name: &str, provider: &Provider, user: i64, key: &Key, m
         let (_, session) = send(app, provider, key, None, "initialize", &hello).await?;
         let session = session.unwrap_or_default();
         send(app, provider, key, Some(&session), "notifications/initialized", &Value::Null).await?;
-        app.sessions.lock().unwrap().insert(id, session.clone());
+        {
+            let mut sessions = app.sessions.lock().unwrap();
+            // People's own sign-ins change all the time.
+            if sessions.len() > 10_000 {
+                sessions.clear();
+            }
+            sessions.insert(id, session.clone());
+        }
         send(app, provider, key, Some(&session), method, params).await
     };
     reply.await.map(|(result, _)| result).map_err(|(_, problem)| format!("{name}: {problem}"))

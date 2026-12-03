@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    accounts::{self, Client},
     config::{Auth, Provider},
     google,
     server::App,
@@ -19,20 +20,28 @@ use crate::{
 
 /// The name people see when they approve the sign-in.
 const CLIENT: &str = "meterhouse";
-const FIND: &str = "SELECT access_token, refresh_token, renew_at FROM sign_ins WHERE user_id = $1 AND provider = $2";
+const FIND: &str = "SELECT access_token, refresh_token, renew_at, client FROM sign_ins WHERE user_id = $1 AND provider = $2";
 
 #[derive(sqlx::FromRow)]
 struct Saved {
     access_token: Vec<u8>,
     refresh_token: Vec<u8>,
     renew_at: DateTime<Utc>,
+    client: Option<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
-struct Tokens {
+pub struct Tokens {
     access_token: String,
+    #[serde(default)]
     refresh_token: String,
+    #[serde(default = "years")]
     expires_in: i64,
+}
+
+/// Some tokens work until they are taken back.
+fn years() -> i64 {
+    10 * 365 * 24 * 3600
 }
 
 /// A sign-in that waits for approval in the browser.
@@ -54,6 +63,7 @@ pub struct Account<'a> {
 impl<'a> Account<'a> {
     pub fn new(name: &'a str, provider: &'a Provider) -> Result<Self> {
         match (provider.auth, &provider.sign_in_url, provider.problem()) {
+            _ if accounts::is_own(provider) => bail!("sign in to {} on the Tools page of the console", provider.title),
             (Auth::SignIn, Some(base), None) => Ok(Self { name, provider, base }),
             (Auth::SignIn, _, Some(problem)) => bail!("{} is not available: {problem}", provider.title),
             _ => bail!("{} does not use a Meterhouse sign-in", provider.title),
@@ -114,7 +124,7 @@ impl<'a> Account<'a> {
                 let _ = self.revoke(http, &tokens.refresh_token).await;
                 return Err(error);
             }
-            return Ok(save(&store.pool, store, user, self.name, &tokens).await?);
+            return save(&store.pool, store, user, self.name, &tokens, None).await;
         }
         bail!("the code ran out before it was approved")
     }
@@ -161,6 +171,10 @@ async fn post(http: &reqwest::Client, url: &str, mut body: Value) -> Result<(Sta
 /// The inner error is the server's reason, such as `authorization_pending`.
 async fn tokens(http: &reqwest::Client, base: &str, grant: Value) -> Result<Result<Tokens, String>> {
     let (status, body) = post(http, &format!("{base}/device/token"), grant).await?;
+    read(status, body)
+}
+
+pub fn read(status: StatusCode, body: Value) -> Result<Result<Tokens, String>> {
     if let Some(reason) = body["error"].as_str() {
         return Ok(Err(reason.into()));
     }
@@ -169,19 +183,27 @@ async fn tokens(http: &reqwest::Client, base: &str, grant: Value) -> Result<Resu
     Ok(Ok(tokens))
 }
 
-async fn save(db: impl sqlx::PgExecutor<'_>, store: &Store, user: i64, name: &str, t: &Tokens) -> sqlx::Result<()> {
+pub async fn save(
+    db: impl sqlx::PgExecutor<'_>,
+    store: &Store,
+    user: i64,
+    name: &str,
+    t: &Tokens,
+    client: Option<&Client>,
+) -> Result<()> {
     // Renewed a little early, so a token never runs out on its way to the provider.
     let renew_at = Utc::now() + TimeDelta::seconds(t.expires_in - (t.expires_in / 2).min(300));
     sqlx::query(
-        "INSERT INTO sign_ins (user_id, provider, access_token, refresh_token, renew_at) VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO sign_ins (user_id, provider, access_token, refresh_token, renew_at, client) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (user_id, provider) DO UPDATE SET access_token = excluded.access_token,
-            refresh_token = excluded.refresh_token, renew_at = excluded.renew_at",
+            refresh_token = excluded.refresh_token, renew_at = excluded.renew_at, client = excluded.client",
     )
     .bind(user)
     .bind(name)
     .bind(store.seal.close(&t.access_token))
     .bind(store.seal.close(&t.refresh_token))
     .bind(renew_at)
+    .bind(client.map(serde_json::to_string).transpose()?.map(|c| store.seal.close(&c)))
     .execute(db)
     .await?;
     Ok(())
@@ -200,9 +222,15 @@ pub async fn token(
             (StatusCode::BAD_GATEWAY, format!("{} did not accept its service account", provider.title))
         });
     }
-    let (Auth::SignIn, Some(base)) = (provider.auth, &provider.sign_in_url) else { return Ok(None) };
-    match current(app, base, user, name).await {
+    let own = accounts::is_own(provider);
+    if !own && (provider.auth != Auth::SignIn || provider.sign_in_url.is_none()) {
+        return Ok(None);
+    }
+    match current(app, provider, user, name).await {
         Ok(Some(token)) => Ok(Some(token)),
+        Ok(None) if own => {
+            Err((StatusCode::UNAUTHORIZED, format!("Sign in to {} first, at {}/tools", provider.title, app.config().public_url)))
+        }
         Ok(None) => {
             let message = format!(
                 "Sign in to {} in your coding agent and point it at /{name}/v1, or sign in with: meterhouse login {name}",
@@ -217,11 +245,17 @@ pub async fn token(
     }
 }
 
-async fn current(app: &App, base: &str, user: i64, name: &str) -> Result<Option<String>> {
+async fn current(app: &App, provider: &Provider, user: i64, name: &str) -> Result<Option<String>> {
     let store = &app.store;
+    let client = |saved: &Saved| -> Result<Option<Client>> {
+        let Some(client) = &saved.client else { return Ok(None) };
+        Ok(Some(serde_json::from_str(&store.seal.open(client)?)?))
+    };
     let find = |sql| sqlx::query_as::<_, Saved>(sql).bind(user).bind(name);
     match find(FIND).fetch_optional(&store.pool).await? {
         None => return Ok(None),
+        // The sign-in was for another server that had this name or address.
+        Some(saved) if client(&saved)?.map(|c| c.server) != accounts::is_own(provider).then(|| provider.base_url.clone()) => return Ok(None),
         Some(saved) if saved.renew_at > Utc::now() => return store.seal.open(&saved.access_token).map(Some),
         Some(_) => {}
     }
@@ -234,10 +268,22 @@ async fn current(app: &App, base: &str, user: i64, name: &str) -> Result<Option<
         Some(saved) => saved,
     };
     let refresh_token = store.seal.open(&saved.refresh_token)?;
-    let grant = json!({"grant_type": "refresh_token", "refresh_token": refresh_token});
-    match tokens(&app.http, base, grant).await {
-        Ok(Ok(new)) => {
-            save(&mut *tx, store, user, name, &new).await?;
+    let client = client(&saved)?;
+    let renewed = match &client {
+        _ if refresh_token.is_empty() => Ok(Err("invalid_grant".into())),
+        Some(client) => accounts::tokens(app, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh_token)]).await,
+        None => {
+            let grant = json!({"grant_type": "refresh_token", "refresh_token": refresh_token});
+            tokens(&app.http, provider.sign_in_url.as_deref().unwrap_or_default(), grant).await
+        }
+    };
+    match renewed {
+        Ok(Ok(mut new)) => {
+            // Some services let the same one be used again.
+            if new.refresh_token.is_empty() {
+                new.refresh_token = refresh_token;
+            }
+            save(&mut *tx, store, user, name, &new, client.as_ref()).await?;
             tx.commit().await?;
             Ok(Some(new.access_token))
         }

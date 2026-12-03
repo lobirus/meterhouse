@@ -67,11 +67,20 @@ pub async fn start(app: &App) -> Result<(String, String)> {
 #[derive(Deserialize)]
 pub struct Callback {
     #[serde(default)]
-    code: String,
+    pub code: String,
     #[serde(default)]
-    state: String,
-    error: Option<String>,
-    error_description: Option<String>,
+    pub state: String,
+    pub error: Option<String>,
+    pub error_description: Option<String>,
+    /// Who sent the person back.
+    pub iss: Option<String>,
+}
+
+/// A form as browsers send it, without empty fields.
+pub fn form(fields: &[(&str, &str)]) -> String {
+    let filled = fields.iter().filter(|(_, value)| !value.is_empty());
+    let url = Url::parse_with_params("http://x", filled).expect("a valid address");
+    url.query().unwrap_or_default().into()
 }
 
 /// Who came back from the sign-in page.
@@ -96,8 +105,7 @@ pub async fn finish(app: &App, back: Callback, remembered: &str) -> Result<i64> 
         ("client_secret", &sso.client_secret),
         ("code_verifier", verifier),
     ];
-    let body = form.iter().filter(|(_, value)| !value.is_empty());
-    let body = Url::parse_with_params("http://x", body)?.query().unwrap_or_default().to_string();
+    let body = self::form(&form);
     let request = app.http.post(&issuer.token_endpoint).header("content-type", "application/x-www-form-urlencoded");
     let reply: Value = request.header("accept", "application/json").body(body).send().await?.json().await?;
     let Some(token) = reply["id_token"].as_str() else {

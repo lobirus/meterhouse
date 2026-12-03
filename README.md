@@ -12,7 +12,7 @@ Everything is open source under Apache 2.0. There is no paid edition.
 - **Routing.** Names such as `fast` stand for several models: the first that works, the fastest, the cheapest, or shares of the traffic. Answers can be repeated from memory, also for questions that mean the same.
 - **Budgets and limits** by team, person, project or key, in dollars, tokens or requests, with alerts by email, Slack, Teams or Discord.
 - **Guardrails.** Personal data and secrets are hidden from providers and put back in the answer. Words, a policy in plain language or your own service can stop a request.
-- **MCP tools.** One address for the tools of all your MCP servers, with the same keys, rules and records.
+- **MCP tools.** One address for the tools of all your MCP servers, with the same keys, rules and records. People can use their own accounts there.
 - **Subscriptions.** People can use their own Claude and OpenCode Go seats through their coding agent.
 - **Console.** Dashboards, a live request log, filters, saved views, Excel and CSV exports, prompts that apps use by name, and a page to compare models.
 - **For companies.** Roles and teams, single sign-on, SCIM, an audit log, scheduled reports, secrets from Vault, Consul or etcd, Prometheus and OpenTelemetry, and an [API](docs/api.md) for everything.

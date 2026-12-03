@@ -28,6 +28,8 @@ export interface Provider {
 export interface Prompt { name: string; version: number; text: string; who: string; at: string }
 export interface ToolServer {
   name: string; title: string; problem: string | null
+  /** People sign in to it themselves. */
+  own_account: boolean; signed_in: boolean
   tools: { name: string; description?: string; inputSchema?: { properties?: Record<string, { type?: string; description?: string }> } }[]
 }
 export interface Model { name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null }

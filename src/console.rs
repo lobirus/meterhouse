@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    audit,
+    accounts, audit,
     config::{self, Auth, Billing},
     mcp, notify, options,
     people::{self, Me, Role},
@@ -148,6 +148,8 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/providers", get(providers))
         .route("/api/providers/{name}", put(change_provider).delete(remove_provider))
         .route("/api/tools", get(tools))
+        .route("/api/tools/sign-in", post(finish_tool_sign_in))
+        .route("/api/tools/{name}/sign-in", post(start_tool_sign_in).delete(end_tool_sign_in))
         .route("/api/try", post(try_model))
         .route("/api/prompts", get(all_prompts))
         .route("/api/prompts/{name}", put(save_prompt).delete(remove_prompt))
@@ -650,11 +652,34 @@ async fn remove_prompt(State(app): State<Arc<App>>, me: Me, Path(name): Path<Str
 async fn tools(State(app): State<Arc<App>>, me: Me) -> Reply {
     let config = app.config();
     let found = mcp::all(&app, &config, me.id, &HeaderMap::new(), None).await;
+    let sql = "SELECT provider FROM sign_ins WHERE user_id = $1";
+    let signed_in: Vec<String> = sqlx::query_scalar(sql).bind(me.id).fetch_all(&app.store.pool).await?;
     let rows = found.into_iter().map(|(name, tools)| {
         let problem = tools.as_ref().err().cloned();
-        json!({"name": name, "title": config.providers[&name].title, "tools": tools.unwrap_or_default(), "problem": problem})
+        json!({"name": name, "title": config.providers[&name].title, "tools": tools.unwrap_or_default(), "problem": problem,
+               "own_account": accounts::is_own(&config.providers[&name]), "signed_in": signed_in.contains(&name)})
     });
     Ok(Json(rows.collect()))
+}
+
+/// Sign-in services can be slow, but nobody waits forever.
+async fn soon<T>(work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    tokio::time::timeout(Duration::from_secs(40), work).await.unwrap_or_else(|_| Err(anyhow!("the sign-in service did not answer in time")))
+}
+
+async fn start_tool_sign_in(State(app): State<Arc<App>>, me: Me, Path(name): Path<String>) -> Reply {
+    let config = app.config();
+    let provider = config.providers.get(&name).ok_or_else(|| anyhow!("no server has that name"))?;
+    Ok(Json(json!({"link": soon(accounts::start(&app, me.id, &name, provider)).await?})))
+}
+
+async fn finish_tool_sign_in(State(app): State<Arc<App>>, me: Me, Json(back): Json<sso::Callback>) -> Reply {
+    Ok(Json(json!({"name": soon(accounts::finish(&app, me.id, back)).await?})))
+}
+
+async fn end_tool_sign_in(State(app): State<Arc<App>>, me: Me, Path(name): Path<String>) -> Reply {
+    accounts::end(&app, me.id, &name).await?;
+    DONE
 }
 
 async fn routes(State(app): State<Arc<App>>, _: Me) -> Reply {

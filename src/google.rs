@@ -11,13 +11,13 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as BASE64},
 };
 use chrono::Utc;
-use reqwest::{Client, Url};
+use reqwest::Client;
 use ring::{rand::SystemRandom, signature};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use crate::store::hash;
+use crate::{sso, store::hash};
 
 #[derive(Deserialize)]
 struct Account {
@@ -46,7 +46,7 @@ pub async fn token(http: &Client, key: &str) -> Result<String> {
     }
     let account: Account = serde_json::from_str(key).context("the key must be the JSON file of a service account")?;
     let form = [("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &request(&account)?)];
-    let body = Url::parse_with_params("http://x", form)?.query().unwrap_or_default().to_string();
+    let body = sso::form(&form);
     let request = http.post(&account.token_uri).header("content-type", "application/x-www-form-urlencoded").body(body);
     let reply = request.timeout(Duration::from_secs(20)).send().await?.error_for_status()?;
     let token: Token = reply.json().await?;

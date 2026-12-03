@@ -29,6 +29,11 @@ template = "mcp"
 base_url = "https://api.githubcopilot.com/mcp/"
 key_env = "GITHUB_TOKEN"
 
+[providers.linear]
+template = "mcp"
+base_url = "https://mcp.linear.app/mcp"
+auth = "sign-in"                     # everyone signs in to their own account, under Tools
+
 # One that comes with Meterhouse. Several keys have spaces between them, and share the work.
 [providers.openai]
 key_env = "OPENAI_API_KEY"
