@@ -1,0 +1,3 @@
+Get the link to set up Meterhouse:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }} -- meterhouse setup

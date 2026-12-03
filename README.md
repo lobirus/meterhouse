@@ -44,7 +44,12 @@ docker compose exec meterhouse meterhouse setup
 
 With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker compose --profile https up -d`.
 
-**Kubernetes:** [install/kubernetes.yaml](install/kubernetes.yaml) starts with the commands to run.
+**Kubernetes**, with [these settings](install/helm/values.yaml):
+
+```sh
+git clone https://github.com/lobirus/meterhouse && cd meterhouse
+helm install meterhouse install/helm -n meterhouse --create-namespace --set host=ai.example.com
+```
 
 ## Set up
 

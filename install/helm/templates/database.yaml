@@ -1,0 +1,33 @@
+{{- if not (or .Values.databaseUrl .Values.secret) }}
+{{- $name := printf "%s-db" .Release.Name }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: {{ $name }} }
+spec:
+  serviceName: {{ $name }}
+  selector: { matchLabels: { app: {{ $name }} } }
+  template:
+    metadata: { labels: { app: {{ $name }} } }
+    spec:
+      containers:
+        - name: db
+          image: {{ .Values.database.image }}
+          ports: [{ containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_USER, value: meterhouse }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: {{ .Release.Name }}, key: POSTGRES_PASSWORD } } }
+            - { name: PGDATA, value: /data/db }
+          readinessProbe: { exec: { command: [pg_isready, -U, meterhouse] } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: {{ .Values.database.storage }} } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: {{ $name }} }
+spec:
+  clusterIP: None
+  selector: { app: {{ $name }} }
+  ports: [{ port: 5432 }]
+{{- end }}

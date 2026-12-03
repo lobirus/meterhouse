@@ -19,7 +19,6 @@ The gateway, the console, controls and integrations that were planned. [README.m
 ## Next
 
 - **Try it with real accounts.** Single sign-on, Postmark, Slack, Teams, and most providers have only been tested with stand-ins so far.
-- A Helm chart.
 
 ## Seat subscriptions
 

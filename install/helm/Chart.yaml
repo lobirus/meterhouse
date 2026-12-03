@@ -1,0 +1,7 @@
+apiVersion: v2
+name: meterhouse
+description: One gateway for all your AI models, with keys, budgets and reports
+home: https://github.com/lobirus/meterhouse
+# Releases set both.
+version: 0.0.0
+appVersion: latest

@@ -87,10 +87,14 @@ jobs:
   image-name:
     needs: image
     runs-on: ubuntu-latest
-    permissions: { packages: write }
+    permissions: { contents: read, packages: write }
     steps:
+      - uses: actions/checkout@v4
       - run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           name=ghcr.io/$GITHUB_REPOSITORY version=${GITHUB_REF_NAME#v}
           docker buildx imagetools create -t "$name:$version" -t "$name:latest" "$name:$version-amd64" "$name:$version-arm64"
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm package install/helm --version "$version" --app-version "$version"
+          helm push "meterhouse-$version.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY_OWNER/charts"
         env: { GH_TOKEN: "${{ github.token }}" }

@@ -1,0 +1,26 @@
+# The address people use.
+host: ai.example.com
+
+# Provider keys and other settings, such as OPENAI_API_KEY.
+env: {}
+
+# A secret of your own with DATABASE_URL and METERHOUSE_SECRET. Without one, the chart makes it.
+secret: ""
+
+# A PostgreSQL you already have. Without one, the chart starts its own.
+databaseUrl: ""
+database:
+  image: postgres:17-alpine
+  storage: 20Gi
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  # A secret with the certificate.
+  tls: ""
+
+replicas: 2
+image: ""   # ghcr.io/lobirus/meterhouse, in the version of this chart
+resources:
+  requests: { cpu: 100m, memory: 128Mi }

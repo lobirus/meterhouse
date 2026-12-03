@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [install/install.sh, src/shared.rs, src/https.rs, src/archive.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
+    paths: [install/install.sh, src/shared.rs, src/https.rs, src/archive.rs, Dockerfile, compose.yaml, "install/helm/**", .github/workflows/containers.yml]
 
 permissions:
   contents: read
@@ -86,12 +86,10 @@ jobs:
           kind create cluster --wait 2m
           docker tag ghcr.io/lobirus/meterhouse ghcr.io/lobirus/meterhouse:test
           kind load docker-image ghcr.io/lobirus/meterhouse:test
-          kubectl create namespace meterhouse
-          PASSWORD=$(openssl rand -hex 24)
-          kubectl -n meterhouse create secret generic meterhouse \
-            --from-literal=POSTGRES_PASSWORD=$PASSWORD \
-            --from-literal=DATABASE_URL=postgres://meterhouse:$PASSWORD@db/meterhouse \
-            --from-literal=METERHOUSE_SECRET=$(openssl rand -hex 24)
-          sed 's#image: ghcr.io/lobirus/meterhouse$#&:test#' install/kubernetes.yaml | kubectl apply -f -
-          kubectl -n meterhouse rollout status deploy/meterhouse --timeout 4m || { kubectl -n meterhouse get pods; kubectl -n meterhouse logs deploy/meterhouse --tail 20; exit 1; }
-          kubectl -n meterhouse exec deploy/meterhouse -- meterhouse setup | grep -q 'ai.example.com/setup#'
+          chart() { helm upgrade --install meterhouse install/helm -n meterhouse --create-namespace --wait --timeout 4m --set image=ghcr.io/lobirus/meterhouse:test "$@"; }
+          chart || { kubectl -n meterhouse get pods; kubectl -n meterhouse logs deploy/meterhouse --tail 20; exit 1; }
+          saved() { kubectl -n meterhouse get secret meterhouse -o jsonpath='{.data}'; }
+          before=$(saved)
+          chart --set host=new.example.com --set env.OPENAI_API_KEY=sk-test --set replicas=1
+          test "$before" = "$(saved)"
+          kubectl -n meterhouse exec deploy/meterhouse -- meterhouse setup | grep -q 'new.example.com/setup#'

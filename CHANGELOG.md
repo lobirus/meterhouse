@@ -17,7 +17,7 @@
 - Keys can expire, and can manage Meterhouse through its [API](docs/api.md).
 - **HTTPS** with a free certificate, or your own. On Ubuntu, add `--https ai.example.com` to the install command.
 - Settings and secrets can come from [Vault, Consul or etcd](docs/settings.md).
-- Ready-made Docker images, and a file for Kubernetes.
+- Ready-made Docker images, and a Helm chart for Kubernetes.
 
 ## 0.2.0 (3 December 2026)
 
