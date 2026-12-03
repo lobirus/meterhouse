@@ -4,13 +4,13 @@
 //! `meterhouse.toml` can change them or add new ones.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
 use include_dir::{Dir, include_dir};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
 
@@ -19,10 +19,26 @@ const TEMPLATES: [&str; 3] = ["vllm", "sglang", "generic"];
 
 pub struct Config {
     pub listen: String,
-    pub database_url: String,
+    /// The address people use, when it differs from `listen`.
+    pub public_url: String,
     pub providers: BTreeMap<String, Provider>,
     /// A model name people can ask for, and the `provider/model` targets to try in order.
     pub routes: BTreeMap<String, Vec<String>>,
+    /// Routes set in meterhouse.toml, so the console cannot change them.
+    pub file_routes: BTreeSet<String>,
+}
+
+/// Settings made in the console or on the command line.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Saved {
+    pub providers: BTreeMap<String, SavedProvider>,
+    pub routes: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SavedProvider {
+    pub settings: toml::Table,
+    pub key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +46,7 @@ pub struct Config {
 struct File {
     #[serde(default = "default_listen")]
     listen: String,
+    public_url: Option<String>,
     #[serde(default)]
     providers: BTreeMap<String, toml::Table>,
     #[serde(default)]
@@ -40,7 +57,7 @@ fn default_listen() -> String {
     "127.0.0.1:4100".into()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Auth {
     None,
@@ -52,7 +69,7 @@ pub enum Auth {
     ClaudeLogin,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Billing {
     Metered,
@@ -137,6 +154,8 @@ pub struct Provider {
     pub key_env: Option<String>,
     /// Where people sign in, for `auth = "sign-in"`.
     pub sign_in_url: Option<String>,
+    /// Reports how much of a person's subscription is used.
+    pub limits_url: Option<String>,
     #[serde(default = "metered")]
     pub billing: Billing,
     pub endpoints: Endpoints,
@@ -166,9 +185,15 @@ pub struct Provider {
     #[serde(default)]
     pub reasoning_effort: bool,
 
-    /// Filled from `key_env` at startup.
+    /// From `key_env`, or else the key saved in the console.
     #[serde(skip)]
     pub key: Option<String>,
+    /// Set in meterhouse.toml, so the console cannot change it.
+    #[serde(skip)]
+    pub in_file: bool,
+    /// The key comes from the environment or secrets.env.
+    #[serde(skip)]
+    pub key_in_file: bool,
 }
 
 impl Provider {
@@ -194,6 +219,7 @@ impl Provider {
 }
 
 /// `KEY=value` lines. Real environment variables win.
+#[derive(Clone, PartialEq)]
 pub struct Secrets(HashMap<String, String>);
 
 impl Secrets {
@@ -232,29 +258,63 @@ pub fn default_path() -> PathBuf {
     }
 }
 
-pub fn load(path: &Path) -> Result<Config> {
-    let text = read_if_present(path)?;
-    let secrets = Secrets::load(&path.with_file_name("secrets.env"))?;
-    parse(&text, &secrets).with_context(|| format!("problem in {}", path.display()))
+/// meterhouse.toml and secrets.env as they are on disk.
+#[derive(Clone, PartialEq)]
+pub struct Files {
+    path: PathBuf,
+    text: String,
+    secrets: Secrets,
 }
 
-fn parse(text: &str, secrets: &Secrets) -> Result<Config> {
-    let file: File = toml::from_str(text)?;
-    let mut built_in = built_in()?;
-    let mut tables = BTreeMap::new();
+impl Files {
+    pub fn read(path: &Path) -> Result<Self> {
+        let secrets = Secrets::load(&path.with_file_name("secrets.env"))?;
+        Ok(Self { path: path.into(), text: read_if_present(path)?, secrets })
+    }
 
-    for (name, mut table) in file.providers {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn database_url(&self) -> Result<String> {
+        self.secrets
+            .get("DATABASE_URL")
+            .with_context(|| format!("DATABASE_URL is not set, and secrets.env next to {} does not have it", self.path.display()))
+    }
+
+    /// Encrypts secrets in the database.
+    pub fn secret(&self) -> Option<String> {
+        self.secrets.get("METERHOUSE_SECRET")
+    }
+
+    pub fn config(&self, saved: &Saved) -> Result<Config> {
+        parse(&self.text, &self.secrets, saved).with_context(|| format!("problem in {}", self.path.display()))
+    }
+}
+
+fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
+    let file: File = toml::from_str(text)?;
+    let built_in = built_in()?;
+
+    // Each layer wins over the one before: built in, saved in the console, meterhouse.toml.
+    let mut tables: BTreeMap<String, toml::Table> =
+        saved.providers.iter().map(|(name, p)| (name.clone(), p.settings.clone())).collect();
+    for (name, table) in &file.providers {
         if name.contains('/') {
             bail!("provider name {name:?} cannot contain a slash");
         }
+        let saved = tables.remove(name).unwrap_or_default();
+        tables.insert(name.clone(), merge(saved, table.clone()));
+    }
+    for (name, table) in &mut tables {
         let base = match table.remove("template") {
             Some(t) => {
                 let t = t.as_str().context("template must be text")?;
                 built_in.get(t).cloned().with_context(|| format!("no template named {t:?}"))?
             }
-            None => built_in.remove(&name).unwrap_or_default(),
+            None => built_in.get(name).cloned().unwrap_or_default(),
         };
-        tables.insert(name, merge(base, table));
+        *table = merge(base, std::mem::take(table));
     }
     for (name, table) in built_in {
         if !TEMPLATES.contains(&name.as_str()) {
@@ -264,10 +324,15 @@ fn parse(text: &str, secrets: &Secrets) -> Result<Config> {
 
     let mut providers = BTreeMap::new();
     for (name, table) in tables {
-        let mut p: Provider = toml::Value::Table(table)
-            .try_into()
-            .with_context(|| format!("provider {name:?}"))?;
+        let mut p: Provider =
+            toml::Value::Table(table).try_into().with_context(|| format!("provider {name:?}"))?;
         p.key = p.key_env.as_deref().and_then(|env| secrets.get(env));
+        p.key_in_file = p.key.is_some();
+        p.key = p.key.or_else(|| saved.providers.get(&name)?.key.clone());
+        if p.auth == Auth::None && p.key.is_some() {
+            p.auth = Auth::Bearer;
+        }
+        p.in_file = file.providers.contains_key(&name);
         providers.insert(name, p);
     }
     for (route, targets) in &file.routes {
@@ -281,14 +346,22 @@ fn parse(text: &str, secrets: &Secrets) -> Result<Config> {
             }
         }
     }
-    Ok(Config {
-        listen: secrets.get("METERHOUSE_LISTEN").unwrap_or(file.listen),
-        database_url: secrets
-            .get("DATABASE_URL")
-            .context("DATABASE_URL is not set, and secrets.env next to this file does not have it")?,
-        providers,
-        routes: file.routes,
-    })
+    let file_routes = file.routes.keys().cloned().collect();
+    // A saved route can outlive its provider, and must not stop the program from starting.
+    let mut routes = saved.routes.clone();
+    for targets in routes.values_mut() {
+        targets.retain(|t| t.split_once('/').is_some_and(|(p, _)| providers.contains_key(p)));
+    }
+    routes.retain(|_, targets| !targets.is_empty());
+    routes.extend(file.routes);
+    let listen = secrets.get("METERHOUSE_LISTEN").unwrap_or(file.listen);
+    let public_url = secrets.get("METERHOUSE_URL").or(file.public_url);
+    let public_url = public_url.unwrap_or_else(|| format!("http://{}", listen.replace("0.0.0.0", "localhost")));
+    Ok(Config { listen, public_url: public_url.trim_end_matches('/').into(), providers, routes, file_routes })
+}
+
+pub fn is_built_in(name: &str) -> bool {
+    BUILT_IN.contains(format!("{name}.toml")) && !TEMPLATES.contains(&name)
 }
 
 fn built_in() -> Result<BTreeMap<String, toml::Table>> {
@@ -323,7 +396,24 @@ mod tests {
     }
 
     fn load(text: &str) -> Result<Config> {
-        parse(text, &secrets(&[("DATABASE_URL", "postgres://x"), ("MH_TEST_KEY", "k")]))
+        parse(text, &secrets(&[("MH_TEST_KEY", "k")]), &Saved::default())
+    }
+
+    #[test]
+    fn the_file_wins_over_the_console() {
+        let provider = |text: &str, key: &str| SavedProvider { settings: toml::from_str(text).unwrap(), key: Some(key.into()) };
+        let gpu = "template = \"vllm\"\nbase_url = \"http://saved/v1\"\ntitle = \"GPU\"";
+        let saved = Saved {
+            providers: [("gpu".into(), provider(gpu, "a")), ("openai".into(), provider("", "b"))].into(),
+            routes: [("fast".into(), vec!["gpu/m".into()]), ("gone".into(), vec!["removed/m".into()])].into(),
+        };
+        let file = "[providers.gpu]\nbase_url = \"http://file/v1\"\n[providers.openai]\nkey_env = \"MH_TEST_KEY\"";
+        let c = parse(file, &secrets(&[("MH_TEST_KEY", "k")]), &saved).unwrap();
+        let (gpu, openai) = (&c.providers["gpu"], &c.providers["openai"]);
+        assert_eq!((gpu.base_url.as_str(), gpu.title.as_str(), gpu.in_file), ("http://file/v1", "GPU", true));
+        assert_eq!((gpu.key.as_deref(), openai.key.as_deref()), (Some("a"), Some("k")));
+        assert!(openai.key_in_file && !gpu.key_in_file);
+        assert_eq!(c.routes.keys().collect::<Vec<_>>(), ["fast"]);
     }
 
     #[test]

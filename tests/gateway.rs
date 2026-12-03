@@ -53,6 +53,7 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             axum::Json(json!({"access_token": "second", "refresh_token": "next", "expires_in": 3600})).into_response()
         }
         "/auth/oauth/revoke" => StatusCode::OK.into_response(),
+        "/go/v1/usage" => axum::Json(json!({"usage": {"weekly": {"percent": 30}}})).into_response(),
         "/down/chat" => (StatusCode::SERVICE_UNAVAILABLE, "{}").into_response(),
         "/slow/chat" => {
             let first = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
@@ -65,7 +66,7 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":100}}\n\n",
             "data: [DONE]\n\n"
         )),
-        "/ok/chat" | "/listed/chat" | "/go/openai/v1/chat/completions" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+        "/ok/chat" | "/ok/chat/completions" | "/listed/chat" | "/go/openai/v1/chat/completions" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})).into_response(),
         "/claude/messages" => {
             let body = concat!(
@@ -88,6 +89,8 @@ struct Gateway {
     config: std::path::PathBuf,
     process: Child,
     log: Log,
+    /// Address of the fake provider.
+    up: String,
     key: String,
     http: reqwest::Client,
 }
@@ -138,7 +141,7 @@ impl Gateway {
             "[providers.openai]\nenabled = false\n[providers.openrouter]\nenabled = false\n".into(),
         ];
         std::fs::write(&config, text.join("\n")).unwrap();
-        std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\n")).unwrap();
+        std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\nMETERHOUSE_SECRET=s\n")).unwrap();
 
         let process = Command::new(env!("CARGO_BIN_EXE_meterhouse"))
             .env("METERHOUSE_CONFIG", &config)
@@ -157,7 +160,7 @@ impl Gateway {
         let out = meterhouse(&config, &["key", "create", "Anna@Example.com", "--project", "web"]);
         let key = String::from_utf8(out.stdout).unwrap().trim().to_string();
         assert!(key.starts_with("mh-"), "{}", String::from_utf8_lossy(&out.stderr));
-        Self { url, config, process, log, key, http }
+        Self { url, config, process, log, up, key, http }
     }
 
     fn post(&self, path: &str, body: Value) -> reqwest::RequestBuilder {
@@ -288,7 +291,7 @@ async fn a_browser_sign_in_works_for_its_owner_only() {
     assert_eq!((a.status().as_u16(), b.status().as_u16()), (200, 200));
     let seen = g.seen();
     assert_eq!(seen.iter().filter(|s| s.path == "/auth/device/token").count(), 2, "one sign-in and one renewal");
-    let chats: Vec<_> = seen.iter().filter(|s| s.path.starts_with("/go/")).collect();
+    let chats: Vec<_> = seen.iter().filter(|s| s.path.starts_with("/go/openai")).collect();
     assert!(chats.len() == 2 && chats.iter().all(|s| s.headers["authorization"] == "Bearer second"));
 
     let out = meterhouse(&g.config, &["key", "create", "ben@example.com"]);
@@ -322,4 +325,119 @@ async fn failures_are_handled() {
     let out = meterhouse(&g.config, &["key", "revoke", &g.key[..11]]);
     assert!(out.status.success());
     assert_eq!(g.chat("priced/m", false).await.status(), 401, "revoked keys stop at once");
+}
+
+/// A browser signed in to the console.
+struct Browser<'a> {
+    g: &'a Gateway,
+    cookie: String,
+}
+
+impl Browser<'_> {
+    async fn send(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let request = self.g.http.request(method.parse().unwrap(), format!("{}/api/{path}", self.g.url));
+        let request = if body.is_null() { request } else { request.json(&body) };
+        let r = request.header("cookie", &self.cookie).send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or_default())
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (status, body) = self.send("GET", path, Value::Null).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        body
+    }
+}
+
+/// Uses a link such as http://host/join#token to choose a password.
+async fn join<'a>(g: &'a Gateway, link: &str, email: &str) -> Browser<'a> {
+    let token = link.trim().split_once('#').unwrap().1;
+    let body = json!({"token": token, "email": email, "password": "correct horse"});
+    let r = g.post("/api/accept", body.clone()).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(g.post("/api/accept", body).send().await.unwrap().status(), 400, "a link works once");
+    Browser { g, cookie }
+}
+
+#[tokio::test]
+async fn the_console_sets_up_and_respects_roles() {
+    let g = Gateway::start("console").await;
+    let nobody = Browser { g: &g, cookie: String::new() };
+    assert_eq!(nobody.get("me").await["setup"], true);
+    for path in ["keys", "people", "providers", "requests", "subscriptions", "routes", "models"] {
+        assert_eq!(nobody.send("GET", path, Value::Null).await.0, 401, "{path} needs a sign-in");
+    }
+
+    let out = meterhouse(&g.config, &["setup"]);
+    let admin = join(&g, &String::from_utf8(out.stdout).unwrap(), "boss@example.com").await;
+    assert_eq!(admin.get("me").await["me"]["role"], "admin");
+    assert!(!meterhouse(&g.config, &["setup"]).status.success(), "setup happens once");
+
+    // A provider added in the console works at once, and keeps its key to itself.
+    let up = g.up.clone();
+    let settings = json!({"template": "vllm", "base_url": format!("{up}/ok"), "title": "GPU 1"});
+    let (status, body) = admin.send("PUT", "providers/gpu1", json!({"settings": settings, "key": "gpu-secret"})).await;
+    assert_eq!((status, body), (200, Value::Null));
+    assert_eq!(admin.send("PUT", "routes/coder", json!(["down/m", "gpu1/m"])).await.0, 200);
+    assert_eq!(g.chat("coder", false).await.status(), 200);
+    assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer gpu-secret");
+    let providers = admin.get("providers").await;
+    assert!(!providers.to_string().contains("gpu-secret") && !providers.to_string().contains("org-secret"));
+
+    // Mistakes and settings from the file are refused.
+    for (name, change) in [
+        ("gpu2", json!({"settings": {"template": "vllm"}})),
+        ("priced", json!({"settings": {"enabled": false}})),
+        ("priced", json!({"key": "other"})),
+        ("Bad Name", json!({})),
+    ] {
+        assert_eq!(admin.send("PUT", &format!("providers/{name}"), change).await.0, 400, "{name}");
+    }
+    // The command line changes the same settings, and the running gateway notices.
+    let out = meterhouse(&g.config, &["route", "set", "from-cli", "gpu1/m"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(g.chat("from-cli", false).await.status(), 200);
+
+    // Anna sees her own usage and nobody else's, and manages nothing.
+    let (_, link) = admin.send("POST", "people", json!({"email": "anna@example.com", "role": "user"})).await;
+    let anna = join(&g, link["link"].as_str().unwrap(), "ignored@example.com").await;
+    assert_eq!(anna.get("me").await["me"]["email"], "anna@example.com");
+    for (method, path, body) in [
+        ("GET", "people", Value::Null),
+        ("GET", "providers", Value::Null),
+        ("PUT", "providers/gpu1", json!({"settings": {"enabled": false}})),
+        ("PUT", "routes/coder", json!([])),
+        ("POST", "people", json!({"email": "x@example.com", "role": "admin"})),
+    ] {
+        assert_eq!(anna.send(method, path, body).await.0, 403, "{path}");
+    }
+    let (_, boss_key) = admin.send("POST", "keys", json!({})).await;
+    let body = json!({"model": "gpu1/m", "messages": []});
+    g.post("/v1/chat/completions", body).bearer_auth(boss_key["key"].as_str().unwrap()).send().await.unwrap();
+    g.usage("user", 3).await;
+    assert_eq!(admin.get("requests").await.as_array().unwrap().len(), 3);
+    assert_eq!(anna.get("requests").await.as_array().unwrap().len(), 2);
+    let from = "2020-01-01T00:00:00Z";
+    let by_user = anna.get(&format!("usage?by=user&from={from}")).await;
+    assert_eq!((by_user.as_array().unwrap().len(), &by_user[0]["name"]), (1, &json!("anna@example.com")));
+    let days = anna.get(&format!("days?from={from}&zone=Europe/Budapest")).await;
+    assert_eq!(days.as_array().unwrap().last().unwrap()["requests"], 2);
+    let boss_prefix = &boss_key["key"].as_str().unwrap()[..11];
+    assert_eq!(anna.send("DELETE", &format!("keys/{boss_prefix}"), Value::Null).await.0, 400, "not her key");
+
+    // Disabling someone stops their keys and signs them out.
+    let people = admin.get("people").await;
+    let id = |email: &str| people.as_array().unwrap().iter().find(|p| p["email"] == email).unwrap()["id"].to_string();
+    assert_eq!(admin.send("PUT", &format!("people/{}", id("boss@example.com")), json!({"role": "user"})).await.0, 400);
+    assert_eq!(admin.send("PUT", &format!("people/{}", id("anna@example.com")), json!({"disabled": true})).await.0, 200);
+    assert_eq!(anna.get("me").await["me"], Value::Null);
+    assert_eq!(g.chat("gpu1/m", false).await.status(), 401);
+
+    let login = |password: &str| g.post("/api/login", json!({"email": "Boss@example.com", "password": password})).send();
+    assert_eq!(login("correct horse").await.unwrap().status(), 200);
+    for _ in 0..10 {
+        assert_eq!(login("wrong password").await.unwrap().status(), 401);
+    }
+    assert_eq!(login("correct horse").await.unwrap().status(), 429, "guessing is stopped");
 }

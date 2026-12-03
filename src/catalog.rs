@@ -11,7 +11,10 @@ use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-use crate::config::{Auth, Catalog, Config, ModelPrice, Price, Provider, Tier};
+use crate::{
+    config::{Auth, Catalog, Config, ModelPrice, Price, Provider, Tier},
+    server::App,
+};
 
 type Models = BTreeMap<String, Option<ModelPrice>>;
 
@@ -23,22 +26,23 @@ pub struct ModelList {
 impl ModelList {
     /// Fetches every list at once, then again each hour. Lists that fail are retried each minute.
     /// `ready` is told when the first round is over.
-    pub async fn refresh_forever(&self, config: &Config, http: &reqwest::Client, ready: oneshot::Sender<()>) {
+    pub async fn refresh_forever(app: &App, ready: oneshot::Sender<()>) {
         let mut ready = Some(ready);
-        let mut wait: HashMap<&str, u32> = HashMap::new();
+        let mut wait: HashMap<String, u32> = HashMap::new();
         loop {
+            let config = app.config();
             wait.values_mut().for_each(|minutes| *minutes = minutes.saturating_sub(1));
             let due = config.providers.iter().filter_map(|(name, provider)| {
-                let idle = provider.problem().is_some() || wait.get(name.as_str()).is_some_and(|m| *m > 0);
+                let idle = provider.problem().is_some() || wait.get(name).is_some_and(|m| *m > 0);
                 let catalog = provider.catalog.as_ref().filter(|_| !idle)?;
-                Some(async move { (name, fetch(provider, catalog, http).await) })
+                Some(async move { (name, fetch(provider, catalog, &app.http).await) })
             });
             for (name, result) in join_all(due.collect::<Vec<_>>()).await {
                 match result {
                     Ok(models) => {
                         tracing::info!(provider = name, models = models.len(), "model list updated");
-                        self.fetched.write().unwrap().insert(name.clone(), models);
-                        wait.insert(name, 60);
+                        app.models.fetched.write().unwrap().insert(name.clone(), models);
+                        wait.insert(name.clone(), 60);
                     }
                     Err(error) => tracing::warn!(provider = name, error = format!("{error:#}"), "no model list"),
                 }
@@ -46,7 +50,10 @@ impl ModelList {
             if let Some(ready) = ready.take() {
                 let _ = ready.send(());
             }
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = app.config_changed.notified() => wait.clear(),
+            }
         }
     }
 

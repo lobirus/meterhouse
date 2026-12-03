@@ -1,0 +1,110 @@
+//! Providers and routes changed in the console or on the command line.
+
+use std::path::Path;
+
+use anyhow::{Result, bail};
+use sqlx::types::Json;
+
+use crate::{
+    config::{Config, Files, Saved, SavedProvider},
+    store::Store,
+};
+
+pub async fn load(store: &Store) -> Result<Saved> {
+    let rows: Vec<(String, Json<toml::Table>, Option<Vec<u8>>)> =
+        sqlx::query_as("SELECT name, settings, key FROM saved_providers").fetch_all(&store.pool).await?;
+    let open = |name: &str, key: Vec<u8>| match store.seal.open(&key) {
+        Ok(key) => Some(key),
+        Err(error) => {
+            tracing::error!(provider = name, %error, "cannot use a saved key");
+            None
+        }
+    };
+    let providers = rows.into_iter().map(|(name, settings, key)| {
+        let key = key.and_then(|k| open(&name, k));
+        (name, SavedProvider { settings: settings.0, key })
+    });
+    let routes: Vec<(String, Vec<String>)> =
+        sqlx::query_as("SELECT name, targets FROM saved_routes").fetch_all(&store.pool).await?;
+    Ok(Saved { providers: providers.collect(), routes: routes.into_iter().collect() })
+}
+
+pub async fn config(store: &Store, path: &Path) -> Result<Config> {
+    Files::read(path)?.config(&load(store).await?)
+}
+
+/// Changes some settings of a provider, or adds one. An empty key removes the saved key.
+pub async fn change_provider(
+    store: &Store,
+    path: &Path,
+    name: &str,
+    settings: toml::Table,
+    key: Option<&str>,
+) -> Result<()> {
+    let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if name.is_empty() || !name.chars().all(valid) {
+        bail!("use only a-z, 0-9 and - in the name, such as gpu-1");
+    }
+    let files = Files::read(path)?;
+    let mut saved = load(store).await?;
+    if let Some(now) = files.config(&saved)?.providers.get(name) {
+        if now.in_file && !settings.is_empty() {
+            bail!("{name} is set in {}. Change it there", path.display());
+        }
+        if now.key_in_file && key.is_some() {
+            bail!("the key of {name} is set in secrets.env. Change it there");
+        }
+    }
+    let provider = saved.providers.entry(name.into()).or_default();
+    provider.settings.extend(settings);
+    if let Some(key) = key.map(str::trim) {
+        provider.key = Some(key.to_string()).filter(|k| !k.is_empty());
+    }
+    let provider = provider.clone();
+    // A mistake is reported now, before it can reach the running gateway.
+    files.config(&saved)?;
+    sqlx::query(
+        "INSERT INTO saved_providers (name, settings, key) VALUES ($1, $2, $3)
+         ON CONFLICT (name) DO UPDATE SET settings = excluded.settings, key = excluded.key",
+    )
+    .bind(name)
+    .bind(Json(provider.settings))
+    .bind(provider.key.map(|k| store.seal.close(&k)))
+    .execute(&store.pool)
+    .await?;
+    Ok(())
+}
+
+/// Forgets what was saved. A built-in provider goes back to how it came.
+pub async fn remove_provider(store: &Store, name: &str) -> Result<()> {
+    let done = sqlx::query("DELETE FROM saved_providers WHERE name = $1").bind(name).execute(&store.pool).await?;
+    if done.rows_affected() == 0 {
+        bail!("nothing is saved for {name}");
+    }
+    Ok(())
+}
+
+/// Sets a model name people can ask for. Without targets, it is removed.
+pub async fn set_route(store: &Store, path: &Path, name: &str, targets: &[String]) -> Result<()> {
+    let name = name.trim();
+    let config = config(store, path).await?;
+    if config.file_routes.contains(name) {
+        bail!("{name} is set in {}. Change it there", path.display());
+    }
+    if targets.is_empty() {
+        sqlx::query("DELETE FROM saved_routes WHERE name = $1").bind(name).execute(&store.pool).await?;
+        return Ok(());
+    }
+    if name.is_empty() {
+        bail!("the name is missing");
+    }
+    for target in targets {
+        if !target.split_once('/').is_some_and(|(p, m)| config.providers.contains_key(p) && !m.is_empty()) {
+            bail!("{target:?} must be provider/model, with a provider that exists");
+        }
+    }
+    let sql = "INSERT INTO saved_routes (name, targets) VALUES ($1, $2)
+               ON CONFLICT (name) DO UPDATE SET targets = excluded.targets";
+    sqlx::query(sql).bind(name).bind(targets).execute(&store.pool).await?;
+    Ok(())
+}

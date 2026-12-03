@@ -8,6 +8,7 @@ description = "Self-hosted AI gateway with keys per person and exact token and c
 
 [dependencies]
 anyhow = "1"
+argon2 = { version = "0.5", features = ["std"] }
 axum = "0.8"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -16,11 +17,12 @@ futures-util = "0.3"
 include_dir = "0.7"
 indexmap = { version = "2", features = ["serde"] }
 rand = "0.9"
+ring = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 sha2 = "0.10"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "migrate", "chrono", "derive", "macros"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "migrate", "chrono", "derive", "macros", "json"] }
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
 toml = "0.8"

@@ -1,7 +1,13 @@
 //! HTTP routes, and who may call them.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock},
+    time::{Duration, Instant},
+};
 
+use anyhow::Result;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -11,21 +17,78 @@ use axum::{
     routing::{get, head, post},
 };
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::{
     catalog::ModelList,
-    config::{Auth, Config},
-    proxy,
+    config::{Auth, Config, Files, Saved},
+    console, proxy, settings,
     store::{Caller, KEY_PREFIX, Record, Store},
 };
 
 pub struct App {
-    pub config: Config,
+    config: RwLock<Arc<Config>>,
+    /// What `config` was made from.
+    sources: tokio::sync::Mutex<(Files, Saved)>,
+    pub config_changed: Notify,
     pub store: Store,
     pub records: mpsc::Sender<Record>,
     pub models: ModelList,
     pub http: reqwest::Client,
+    /// Failed console sign-ins by email.
+    pub failures: Mutex<HashMap<String, (u32, Instant)>>,
+    /// Why a person's last provider sign-in from the console failed.
+    pub sign_ins: Mutex<HashMap<(i64, String), String>>,
+}
+
+impl App {
+    pub async fn new(files: Files, store: Store, records: mpsc::Sender<Record>) -> Result<Self> {
+        let saved = settings::load(&store).await?;
+        Ok(Self {
+            config: RwLock::new(Arc::new(files.config(&saved)?)),
+            sources: (files, saved).into(),
+            config_changed: Notify::new(),
+            store,
+            records,
+            models: ModelList::default(),
+            http: http_client()?,
+            failures: Mutex::default(),
+            sign_ins: Mutex::default(),
+        })
+    }
+
+    pub fn config(&self) -> Arc<Config> {
+        self.config.read().unwrap().clone()
+    }
+
+    /// Applies changes to the settings files and to what the console saved.
+    pub async fn reload(&self) -> Result<()> {
+        let mut sources = self.sources.lock().await;
+        let new = (Files::read(sources.0.path())?, settings::load(&self.store).await?);
+        if new == *sources {
+            return Ok(());
+        }
+        *sources = new;
+        let config = sources.0.config(&sources.1)?;
+        *self.config.write().unwrap() = Arc::new(config);
+        self.config_changed.notify_one();
+        tracing::info!("settings updated");
+        Ok(())
+    }
+
+    /// Other instances and the command line also change settings, so this looks every few seconds.
+    pub async fn reload_forever(&self) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if let Err(error) = self.reload().await {
+                tracing::error!(error = format!("{error:#}"), "still using the old settings");
+            }
+        }
+    }
+
+    pub async fn settings_path(&self) -> PathBuf {
+        self.sources.lock().await.0.path().into()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +146,7 @@ pub fn router(app: Arc<App>) -> Router {
         // Claude Code checks this before its first request.
         .route("/api/hello", head(|| async {}))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .merge(console::router())
         .with_state(app)
 }
 
@@ -97,10 +161,7 @@ async fn models(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if let Err((status, message)) = authenticate(&app, &headers).await {
         return error(Api::Chat, status, &message);
     }
-    let mut ids: Vec<String> = app.config.routes.keys().cloned().collect();
-    for (name, provider) in app.config.providers.iter().filter(|(_, p)| p.problem().is_none()) {
-        ids.extend(app.models.names(name, provider).iter().map(|m| format!("{name}/{m}")));
-    }
+    let ids = model_names(&app);
     // One answer that both OpenAI and Anthropic clients can read.
     let data: Vec<Value> = ids
         .iter()
@@ -112,6 +173,16 @@ async fn models(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     Json(json!({"object": "list", "data": data, "has_more": false,
                 "first_id": ids.first(), "last_id": ids.last()}))
     .into_response()
+}
+
+/// Every name a request can ask for.
+pub fn model_names(app: &App) -> Vec<String> {
+    let config = app.config();
+    let mut ids: Vec<String> = config.routes.keys().cloned().collect();
+    for (name, provider) in config.providers.iter().filter(|(_, p)| p.problem().is_none()) {
+        ids.extend(app.models.names(name, provider).iter().map(|m| format!("{name}/{m}")));
+    }
+    ids
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -149,13 +220,18 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (Sta
 }
 
 /// The `(provider, model)` pairs to try, in order.
-pub fn resolve(app: &App, model: &str, has_claude_login: bool) -> Result<Vec<(String, String)>, String> {
-    let providers = &app.config.providers;
+pub fn resolve(
+    app: &App,
+    config: &Config,
+    model: &str,
+    has_claude_login: bool,
+) -> Result<Vec<(String, String)>, String> {
+    let providers = &config.providers;
     let usable = |name: &str| match providers[name].problem() {
         None => Ok(()),
         Some(problem) => Err(format!("provider {name} is not available: {problem}")),
     };
-    if let Some(targets) = app.config.routes.get(model) {
+    if let Some(targets) = config.routes.get(model) {
         let all: Vec<(String, String)> =
             targets.iter().filter_map(|t| t.split_once('/')).map(|(p, m)| (p.into(), m.into())).collect();
         let ready: Vec<_> = all.iter().filter(|(p, _)| usable(p).is_ok()).cloned().collect();

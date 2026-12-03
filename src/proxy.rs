@@ -61,7 +61,8 @@ pub async fn handle(app: Arc<App>, api: Api, headers: HeaderMap, body: Bytes) ->
     let Some(Value::String(requested)) = field("model") else {
         return error(api, StatusCode::BAD_REQUEST, "model is missing");
     };
-    let targets = match resolve(&app, &requested, claude_login(&headers).is_some()) {
+    let config = app.config();
+    let targets = match resolve(&app, &config, &requested, claude_login(&headers).is_some()) {
         Ok(targets) => targets,
         Err(message) => return error(api, StatusCode::NOT_FOUND, &message),
     };
@@ -88,8 +89,8 @@ pub async fn handle(app: Arc<App>, api: Api, headers: HeaderMap, body: Bytes) ->
 
     let last = targets.len() - 1;
     for (i, (name, model)) in targets.into_iter().enumerate() {
-        let provider = &app.config.providers[&name];
-        let token = sign_in::token(&app, record.caller.user_id, &name).await;
+        let provider = &config.providers[&name];
+        let token = sign_in::token(&app, record.caller.user_id, &name, provider).await;
         let plan = match token.and_then(|t| plan(provider, api, &model, &fields, &body, &headers, t)) {
             Ok(plan) => plan,
             Err(_) if i < last => continue,
@@ -548,12 +549,14 @@ fn stream(
 
 fn finish(app: &App, mut record: Record, api: Api, started: Instant) {
     record.duration_ms = started.elapsed().as_millis() as i32;
-    let provider = &app.config.providers[&record.provider];
-    record.cost_nanousd = match record.usage.reported_cost.filter(|_| provider.reports_cost) {
+    let config = app.config();
+    // The provider can be removed while it is still answering.
+    let reports_cost = config.providers.get(&record.provider).is_some_and(|p| p.reports_cost);
+    record.cost_nanousd = match record.usage.reported_cost.filter(|_| reports_cost) {
         Some(dollars) => Some((dollars * 1e9).round() as i64),
         None => app
             .models
-            .price(&app.config, &record.provider, &record.model)
+            .price(&config, &record.provider, &record.model)
             .and_then(|price| record.usage.cost(&price)),
     };
     tracing::info!(
