@@ -758,6 +758,8 @@ async fn tools_follow_rules_and_keys_can_manage() {
     assert_eq!(ask("/mcp/meterhouse", "tools/call", usage.clone()).await["isError"], true);
     let made = admin.send("POST", "keys", json!({"manages": true})).await.1;
     let key = made["key"].as_str().unwrap();
+    let me = g.http.get(format!("{}/api/me", g.url)).bearer_auth(key).send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(me["me"]["email"], "boss@example.com");
     let body = json!({"id": 1, "method": "tools/call", "params": usage});
     let reply = g.post("/mcp/meterhouse", body).bearer_auth(key).send().await.unwrap().text().await.unwrap();
     assert!(reply.contains(r#"\"name\":\"tools\""#), "{reply}");

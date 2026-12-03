@@ -190,10 +190,11 @@ async fn page(method: Method, uri: Uri) -> Response {
     (headers, file.contents()).into_response()
 }
 
-async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
-    let me = match session_token(&headers) {
-        Some(token) => people::session(&app.store.pool, token).await?,
-        None => None,
+async fn me(State(app): State<Arc<App>>, me: Result<Me, Problem>) -> Reply {
+    let me = match me {
+        Ok(me) => Some(me),
+        Err(Problem(StatusCode::UNAUTHORIZED, _)) => None,
+        Err(problem) => return Err(problem),
     };
     let setup = me.is_none() && people::needs_setup(&app.store.pool).await?;
     let preferences = match &me {

@@ -1,0 +1,38 @@
+# Runs the whole stack with Docker Compose and on Kubernetes, the way the instructions say.
+name: containers
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build meterhouse
+      - name: Docker Compose
+        run: |
+          echo "METERHOUSE_SECRET=$(openssl rand -hex 24)" >> .env
+          docker compose up -d --wait --no-build --pull missing
+          docker compose exec -T meterhouse meterhouse setup | grep -q 'setup#'
+          curl -fsS http://127.0.0.1:4100/ | grep -q '<title>'
+          docker compose down
+      - name: Kubernetes
+        run: |
+          kind create cluster --wait 2m
+          docker tag ghcr.io/lobirus/meterhouse ghcr.io/lobirus/meterhouse:test
+          kind load docker-image ghcr.io/lobirus/meterhouse:test
+          kubectl create namespace meterhouse
+          PASSWORD=$(openssl rand -hex 24)
+          kubectl -n meterhouse create secret generic meterhouse \
+            --from-literal=POSTGRES_PASSWORD=$PASSWORD \
+            --from-literal=DATABASE_URL=postgres://meterhouse:$PASSWORD@db/meterhouse \
+            --from-literal=METERHOUSE_SECRET=$(openssl rand -hex 24)
+          sed 's#image: ghcr.io/lobirus/meterhouse$#&:test#' install/kubernetes.yaml | kubectl apply -f -
+          kubectl -n meterhouse rollout status deploy/meterhouse --timeout 4m || { kubectl -n meterhouse get pods; kubectl -n meterhouse logs deploy/meterhouse --tail 20; exit 1; }
+          kubectl -n meterhouse exec deploy/meterhouse -- meterhouse setup | grep -q 'ai.example.com/setup#'

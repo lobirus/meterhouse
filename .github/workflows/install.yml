@@ -37,6 +37,5 @@ jobs:
           works "$new"
           echo "== Remove"
           curl -fsSL "$from/latest/download/install.sh" | $sudo sh -s -- --uninstall
-          ! curl -fs http://127.0.0.1:4100/healthz
-          ! command -v meterhouse
+          if curl -fs http://127.0.0.1:4100/healthz || command -v meterhouse; then exit 1; fi
         env: { GH_TOKEN: "${{ github.token }}" }
