@@ -2,13 +2,20 @@
 
 [![build](https://github.com/lobirus/meterhouse/actions/workflows/build.yml/badge.svg)](https://github.com/lobirus/meterhouse/actions/workflows/build.yml) [![release](https://img.shields.io/github/v/release/lobirus/meterhouse)](https://github.com/lobirus/meterhouse/releases) [![Apache 2.0](https://img.shields.io/badge/licence-Apache_2.0-blue)](LICENSE)
 
-A self-hosted AI gateway. One address in front of OpenAI, Anthropic, OpenRouter, Together, Verda, Vercel and your own vLLM or SGLang servers, with a key for each person and an exact record of tokens and cost.
-
-The web console shows cost, tokens, errors and speed by model, person, project or key. Every list can be filtered, rearranged, saved as a view and exported to Excel or CSV.
+A self-hosted AI gateway. One address in front of OpenAI, Anthropic, Google, Azure, Bedrock and [30 more providers](providers), and your own vLLM, SGLang and Ollama servers. Every person has a key, and every request has an exact record of tokens and cost.
 
 ![Cost by model in the Meterhouse console](docs/console.png)
 
-Everything is open source under Apache 2.0. There is no paid edition. What comes next is in [PLAN.md](PLAN.md).
+Everything is open source under Apache 2.0. There is no paid edition.
+
+- **Any app, any model.** Chat Completions, Responses and Messages work with every provider, so Claude Code and Codex can use any model. Embeddings, images, speech, transcription, reranking and the Realtime API work where a provider has them.
+- **Routing.** Names such as `fast` stand for several models: the first that works, the fastest, the cheapest, or shares of the traffic. Answers can be repeated from memory, also for questions that mean the same.
+- **Budgets and limits** by team, person, project or key, in dollars, tokens or requests, with alerts by email, Slack, Teams or Discord.
+- **Guardrails.** Personal data and secrets are hidden from providers and put back in the answer. Words, a policy in plain language or your own service can stop a request.
+- **MCP tools.** One address for the tools of all your MCP servers, with the same keys, rules and records.
+- **Subscriptions.** People can use their own Claude and OpenCode Go seats through their coding agent.
+- **Console.** Dashboards, a live request log, filters, saved views, Excel and CSV exports, prompts that apps use by name, and a page to compare models.
+- **For companies.** Roles and teams, single sign-on, SCIM, an audit log, scheduled reports, Prometheus and OpenTelemetry, and an [API](docs/api.md) for everything.
 
 ## Install
 
@@ -24,7 +31,7 @@ curl -fsSL https://github.com/lobirus/meterhouse/releases/latest/download/instal
 curl -fsSL https://github.com/lobirus/meterhouse/releases/latest/download/install.sh | sh
 ```
 
-Run the same command again to upgrade. Put options after `sh -s --`: `--listen 0.0.0.0:4100` lets other computers connect, and `--uninstall` removes the program and keeps your data. Outside a private network, put HTTPS in front of it.
+Run the same command again to upgrade. Put options after `sh -s --`: `--listen 0.0.0.0:4100` lets other computers connect, and `--uninstall` removes the program and keeps your data. Outside a private network, [put HTTPS in front of it](docs/settings.md#https).
 
 **Docker Compose**, anywhere Docker runs:
 
@@ -36,6 +43,8 @@ docker compose exec meterhouse meterhouse setup
 ```
 
 With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker compose --profile https up -d`.
+
+**Kubernetes:** [install/kubernetes.yaml](install/kubernetes.yaml) starts with the commands to run.
 
 ## Set up
 
@@ -50,7 +59,7 @@ meterhouse route set fast openrouter/deepseek/deepseek-v4-flash
 meterhouse key create name@example.com --project website
 ```
 
-**With files**, for example from Ansible: `meterhouse.toml` and `secrets.env`. They win over what is saved in the console, and changes apply within seconds. With Docker, use `config/meterhouse.toml` and `.env`.
+**With files**, for example from Ansible: `meterhouse.toml` and `secrets.env`. They win over what is saved in the console, and changes apply within seconds. [Every setting](docs/settings.md) is in one example, together with Vault, Consul and etcd.
 
 ## Connect
 
@@ -65,6 +74,12 @@ export ANTHROPIC_BASE_URL=http://localhost:4100
 export ANTHROPIC_AUTH_TOKEN=mh-...
 export ANTHROPIC_MODEL=gpu1/deepseek-ai/DeepSeek-V4-Flash
 export CLAUDE_CODE_ATTRIBUTION_HEADER=0   # lets on-prem servers reuse their prompt cache
+```
+
+**MCP tools**, once an administrator has added a server under Tools:
+
+```sh
+claude mcp add --transport http meterhouse http://localhost:4100/mcp --header "Authorization: Bearer mh-..."
 ```
 
 Models are named `provider/model`. A name that only one provider has works on its own. Add `x-meterhouse-tags: a,b` to a request to tag it.

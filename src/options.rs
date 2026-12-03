@@ -119,8 +119,14 @@ pub const SAVED: &str = "(saved)";
 pub fn read(mut sections: toml::Table, secret: impl Fn(&str) -> Option<String>) -> Result<Options> {
     for (name, section) in sections.iter_mut() {
         for (field, value) in section.as_table_mut().into_iter().flatten() {
-            if let Some(from) = value.as_str().and_then(|v| v.strip_prefix('$')) {
-                *value = secret(from).with_context(|| format!("{name}.{field} needs {from}, which is not set"))?.into();
+            let values = match value {
+                toml::Value::Array(values) => values.iter_mut().collect(),
+                value => vec![value],
+            };
+            for value in values {
+                if let Some(from) = value.as_str().and_then(|v| v.strip_prefix('$')) {
+                    *value = secret(from).with_context(|| format!("{name}.{field} needs {from}, which is not set"))?.into();
+                }
             }
         }
     }

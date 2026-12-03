@@ -10,8 +10,9 @@
 
 services:
   meterhouse:
+    # Without a ready-made image, it is built from here.
     build: .
-    image: meterhouse
+    image: ghcr.io/lobirus/meterhouse
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }

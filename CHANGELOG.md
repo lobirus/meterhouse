@@ -1,5 +1,22 @@
 # Changelog
 
+## Next
+
+- **Budgets and limits** for teams, people, projects and keys, in dollars, tokens or requests. **Allowed and blocked models.**
+- **Guardrails** hide personal data and secrets from providers, or stop requests by words, a policy or a service of your own.
+- **Teams and managers**, single sign-on with OpenID Connect, SCIM, and an audit log.
+- **MCP tools** of all your servers at one address, with keys, rules and records.
+- **28 more providers**, among them Google, Azure, Bedrock, Mistral, Groq, DeepSeek, xAI and Ollama. Prices come from models.dev where a provider does not publish them.
+- **More APIs:** images, speech, transcription, reranking, moderation, the Realtime API, and anything else a provider has through `/pass`.
+- Codex and other apps that use the Responses API work with every model.
+- Model names can balance between models, or pick the fastest or cheapest. Models that keep failing rest. Several keys for a provider share the work.
+- Answers can be repeated from memory, also for questions that mean the same.
+- Email through SMTP or Postmark, alerts to Slack, Teams and Discord, and weekly or monthly reports.
+- Prometheus metrics and OpenTelemetry traces.
+- Prompts that apps use by name, and a page to compare models.
+- Keys can expire, and can manage Meterhouse through its [API](docs/api.md).
+- Ready-made Docker images, and a file for Kubernetes.
+
 ## 0.2.0 (3 December 2026)
 
 - **Web console.** Set up in the browser, manage people, keys, providers and model names, and see cost, tokens, errors and speed. Lists can be filtered, rearranged, saved as views and exported to Excel and CSV.

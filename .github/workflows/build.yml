@@ -59,3 +59,34 @@ jobs:
           awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz install/install.sh --title "$GITHUB_REF_NAME" --notes-file notes.md
         env: { GH_TOKEN: "${{ github.token }}" }
+
+  # ghcr.io/lobirus/meterhouse, for both kinds of processor.
+  image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          name=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}-${{ matrix.arch }}
+          docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$name" .
+          docker push "$name"
+        env: { GH_TOKEN: "${{ github.token }}" }
+
+  image-name:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions: { packages: write }
+    steps:
+      - run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          name=ghcr.io/$GITHUB_REPOSITORY version=${GITHUB_REF_NAME#v}
+          docker buildx imagetools create -t "$name:$version" -t "$name:latest" "$name:$version-amd64" "$name:$version-arm64"
+        env: { GH_TOKEN: "${{ github.token }}" }
