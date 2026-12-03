@@ -63,7 +63,7 @@ pub enum Auth {
     None,
     Bearer,
     XApiKey,
-    /// The person's own account, after `meterhouse login`.
+    /// The person's own account: their coding agent's sign-in, or else the one from `meterhouse login`.
     SignIn,
     /// The person's own Claude login, sent by Claude Code. Forwarded, never stored.
     ClaudeLogin,

@@ -447,7 +447,7 @@ async fn subscriptions(State(app): State<Arc<App>>, me: Me) -> Reply {
     let waiting = app.sign_ins.lock().unwrap();
     let seats = config.providers.iter().filter(|(_, p)| p.billing == Billing::Seat && p.problem().is_none());
     let rows = seats.map(|(name, p)| {
-        json!({"name": name, "title": p.title, "auth": p.auth, "signed_in": signed_in.contains(name),
+        json!({"name": name, "title": p.title, "auth": p.auth, "sign_in_url": p.sign_in_url, "signed_in": signed_in.contains(name),
                "problem": waiting.get(&(me.id, name.clone()))})
     });
     Ok(Json(rows.collect()))

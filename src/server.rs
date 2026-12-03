@@ -11,7 +11,7 @@ use anyhow::Result;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, head, post},
@@ -21,7 +21,7 @@ use tokio::sync::{Notify, mpsc};
 
 use crate::{
     catalog::ModelList,
-    config::{Auth, Config, Files, Saved},
+    config::{Auth, Config, Files, Provider, Saved},
     console, proxy, settings,
     store::{Caller, KEY_PREFIX, Record, Store},
 };
@@ -127,24 +127,27 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
 
 pub fn router(app: Arc<App>) -> Router {
     let api = |api: Api| {
-        post(move |State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes| async move {
+        post(move |State(app): State<Arc<App>>, only: Option<Path<String>>, headers: HeaderMap, body: Bytes| async move {
             // A separate task, so usage is still recorded when the client hangs up.
-            match tokio::spawn(proxy::handle(app, api, headers, body)).await {
+            match tokio::spawn(proxy::handle(app, api, only.map(|p| p.0), headers, body)).await {
                 Ok(response) => response,
                 Err(_) => error(api, StatusCode::INTERNAL_SERVER_ERROR, "Meterhouse failed on this request"),
             }
         })
     };
-    Router::new()
+    let apis = Router::new()
         .route("/v1/chat/completions", api(Api::Chat))
         .route("/v1/messages", api(Api::Messages))
         .route("/v1/messages/count_tokens", api(Api::CountTokens))
         .route("/v1/responses", api(Api::Responses))
         .route("/v1/embeddings", api(Api::Embeddings))
         .route("/v1/models", get(models))
-        .route("/healthz", get(health))
         // Claude Code checks this before its first request.
-        .route("/api/hello", head(|| async {}))
+        .route("/api/hello", head(|| async {}));
+    apis.clone()
+        // Each provider also has an address of its own, for coding agents that sign in to it themselves.
+        .nest("/{provider}", apis)
+        .route("/healthz", get(health))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .merge(console::router())
         .with_state(app)
@@ -157,11 +160,17 @@ async fn health(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn models(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+async fn models(State(app): State<Arc<App>>, only: Option<Path<String>>, headers: HeaderMap) -> Response {
     if let Err((status, message)) = authenticate(&app, &headers).await {
         return error(Api::Chat, status, &message);
     }
-    let ids = model_names(&app);
+    let ids = match only {
+        None => model_names(&app),
+        Some(Path(name)) => match provider(&app.config(), &name) {
+            Ok(provider) => app.models.names(&name, provider),
+            Err(message) => return error(Api::Chat, StatusCode::NOT_FOUND, &message),
+        },
+    };
     // One answer that both OpenAI and Anthropic clients can read.
     let data: Vec<Value> = ids
         .iter()
@@ -198,6 +207,19 @@ pub fn claude_login(headers: &HeaderMap) -> Option<&str> {
     bearer(headers).filter(|t| t.starts_with("sk-ant-oat"))
 }
 
+/// What a coding agent signed in to this provider with. It is forwarded there, and never stored.
+pub fn own_sign_in<'a>(provider: &Provider, has_own_address: bool, headers: &'a HeaderMap) -> Option<&'a str> {
+    match provider.auth {
+        Auth::ClaudeLogin => claude_login(headers),
+        // Only the address says whose sign-in this is. Elsewhere it could belong to anyone.
+        Auth::SignIn if has_own_address => [bearer(headers), header(headers, "x-api-key")]
+            .into_iter()
+            .flatten()
+            .find(|t| !t.is_empty() && !t.starts_with(KEY_PREFIX) && !t.starts_with("sk-ant-")),
+        _ => None,
+    }
+}
+
 pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (StatusCode, String)> {
     let key = header(headers, "x-meterhouse-key")
         .or_else(|| header(headers, "x-api-key").filter(|k| k.starts_with(KEY_PREFIX)))
@@ -205,6 +227,9 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (Sta
     let Some(key) = key else {
         let hint = match claude_login(headers) {
             Some(_) => "Claude login received, but no Meterhouse key. Send your key in the x-meterhouse-key header",
+            None if bearer(headers).is_some() => {
+                "No Meterhouse key. If your app signs in to a provider itself, send your key in the x-meterhouse-key header"
+            }
             None => "Missing Meterhouse key",
         };
         return Err((StatusCode::UNAUTHORIZED, hint.into()));
@@ -219,18 +244,29 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (Sta
     }
 }
 
+fn provider<'a>(config: &'a Config, name: &str) -> Result<&'a Provider, String> {
+    let provider = config.providers.get(name).ok_or_else(|| format!("there is no provider named {name:?}"))?;
+    match provider.problem() {
+        None => Ok(provider),
+        Some(problem) => Err(format!("provider {name} is not available: {problem}")),
+    }
+}
+
 /// The `(provider, model)` pairs to try, in order.
 pub fn resolve(
     app: &App,
     config: &Config,
+    only: Option<&str>,
     model: &str,
     has_claude_login: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let providers = &config.providers;
-    let usable = |name: &str| match providers[name].problem() {
-        None => Ok(()),
-        Some(problem) => Err(format!("provider {name} is not available: {problem}")),
-    };
+    let usable = |name: &str| provider(config, name).map(|_| ());
+    if let Some(name) = only {
+        usable(name)?;
+        let model = model.strip_prefix(name).and_then(|m| m.strip_prefix('/')).unwrap_or(model);
+        return Ok(vec![(name.into(), model.into())]);
+    }
     if let Some(targets) = config.routes.get(model) {
         let all: Vec<(String, String)> =
             targets.iter().filter_map(|t| t.split_once('/')).map(|(p, m)| (p.into(), m.into())).collect();
@@ -250,7 +286,7 @@ pub fn resolve(
         .iter()
         .filter(|(_, p)| p.problem().is_none() && (p.auth == Auth::ClaudeLogin) <= has_claude_login)
         .collect();
-    let by_prefix = |p: &crate::config::Provider| p.model_prefixes.iter().any(|x| model.starts_with(x.as_str()));
+    let by_prefix = |p: &Provider| p.model_prefixes.iter().any(|x| model.starts_with(x.as_str()));
     if let Some((name, _)) = ready.iter().find(|(_, p)| p.auth == Auth::ClaudeLogin && by_prefix(p)) {
         return Ok(vec![(name.to_string(), model.into())]);
     }

@@ -27,7 +27,7 @@ export interface Provider {
 export interface Model { name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null }
 export interface Route { name: string; targets: string[]; in_file: boolean }
 export interface Subscription {
-  name: string; title: string; auth: Provider['auth']; signed_in: boolean; problem: string | null
+  name: string; title: string; auth: Provider['auth']; sign_in_url: string | null; signed_in: boolean; problem: string | null
 }
 export type Limits = Record<string, { percent: number; resetsAt?: string }> | null
 

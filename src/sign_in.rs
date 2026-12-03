@@ -197,7 +197,10 @@ pub async fn token(
     match current(app, base, user, name).await {
         Ok(Some(token)) => Ok(Some(token)),
         Ok(None) => {
-            let message = format!("Sign in to {} first, in the console or with: meterhouse login {name}", provider.title);
+            let message = format!(
+                "Sign in to {} in your coding agent and point it at /{name}/v1, or sign in with: meterhouse login {name}",
+                provider.title
+            );
             Err((StatusCode::UNAUTHORIZED, message))
         }
         Err(error) => {

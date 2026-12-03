@@ -19,7 +19,7 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 use crate::{
     config::{Auth, Provider},
-    server::{Api, App, authenticate, claude_login, error, error_json, resolve},
+    server::{Api, App, authenticate, claude_login, error, error_json, own_sign_in, resolve},
     sign_in, sse,
     store::{Outcome, Record},
     translate::{chat_to_messages, messages_to_chat},
@@ -48,7 +48,8 @@ struct Plan {
     hide_usage: bool,
 }
 
-pub async fn handle(app: Arc<App>, api: Api, headers: HeaderMap, body: Bytes) -> Response {
+/// `only` is the provider whose own address the request came to.
+pub async fn handle(app: Arc<App>, api: Api, only: Option<String>, headers: HeaderMap, body: Bytes) -> Response {
     let started = Instant::now();
     let caller = match authenticate(&app, &headers).await {
         Ok(caller) => caller,
@@ -62,7 +63,7 @@ pub async fn handle(app: Arc<App>, api: Api, headers: HeaderMap, body: Bytes) ->
         return error(api, StatusCode::BAD_REQUEST, "model is missing");
     };
     let config = app.config();
-    let targets = match resolve(&app, &config, &requested, claude_login(&headers).is_some()) {
+    let targets = match resolve(&app, &config, only.as_deref(), &requested, claude_login(&headers).is_some()) {
         Ok(targets) => targets,
         Err(message) => return error(api, StatusCode::NOT_FOUND, &message),
     };
@@ -90,7 +91,10 @@ pub async fn handle(app: Arc<App>, api: Api, headers: HeaderMap, body: Bytes) ->
     let last = targets.len() - 1;
     for (i, (name, model)) in targets.into_iter().enumerate() {
         let provider = &config.providers[&name];
-        let token = sign_in::token(&app, record.caller.user_id, &name, provider).await;
+        let token = match own_sign_in(provider, only.is_some(), &headers) {
+            Some(own) => Ok(Token::Own(own.into())),
+            None => sign_in::token(&app, record.caller.user_id, &name, provider).await.map(Token::Saved),
+        };
         let plan = match token.and_then(|t| plan(provider, api, &model, &fields, &body, &headers, t)) {
             Ok(plan) => plan,
             Err(_) if i < last => continue,
@@ -149,6 +153,14 @@ fn tags(headers: &HeaderMap) -> Vec<String> {
 
 type Refusal = (StatusCode, String);
 
+/// A person's sign-in to a provider.
+enum Token {
+    /// Sent by their coding agent.
+    Own(String),
+    /// Made with `meterhouse login`, if the provider takes those.
+    Saved(Option<String>),
+}
+
 fn plan(
     provider: &Provider,
     api: Api,
@@ -156,7 +168,7 @@ fn plan(
     fields: &Fields,
     original: &Bytes,
     client: &HeaderMap,
-    token: Option<String>,
+    token: Token,
 ) -> Result<Plan, Refusal> {
     let e = &provider.endpoints;
     let native = match api {
@@ -218,11 +230,11 @@ fn headers(
     provider: &Provider,
     to_anthropic: bool,
     client: &HeaderMap,
-    token: Option<String>,
+    token: Token,
 ) -> Result<HeaderMap, Refusal> {
     let mut out = HeaderMap::new();
-    if provider.auth == Auth::ClaudeLogin {
-        // Anthropic expects Claude Code's own request, so everything else it sent goes along too.
+    if let Token::Own(_) = token {
+        // The provider expects the coding agent's own request, so everything else it sent goes along too.
         const PRIVATE: [&str; 11] = [
             "host", "connection", "content-length", "transfer-encoding", "accept-encoding", "cookie", "x-api-key",
             "forwarded", "x-real-ip", "te", "upgrade",
@@ -250,15 +262,14 @@ fn headers(
     }
 
     let missing = |message: &str| (StatusCode::UNAUTHORIZED, message.to_string());
-    let (name, secret) = match provider.auth {
-        Auth::None => return Ok(out),
-        Auth::Bearer => (header::AUTHORIZATION, format!("Bearer {}", provider.key.as_deref().unwrap_or_default())),
-        Auth::XApiKey => (HeaderName::from_static("x-api-key"), provider.key.clone().unwrap_or_default()),
-        Auth::SignIn => (header::AUTHORIZATION, format!("Bearer {}", token.unwrap_or_default())),
-        Auth::ClaudeLogin => {
-            let login = claude_login(client)
-                .ok_or_else(|| missing("Sign in to Claude Code with your own subscription to use this provider"))?;
-            (header::AUTHORIZATION, format!("Bearer {login}"))
+    let key = || provider.key.clone().unwrap_or_default();
+    let (name, secret) = match (provider.auth, token) {
+        (_, Token::Own(token) | Token::Saved(Some(token))) => (header::AUTHORIZATION, format!("Bearer {token}")),
+        (Auth::None, _) => return Ok(out),
+        (Auth::Bearer, _) => (header::AUTHORIZATION, format!("Bearer {}", key())),
+        (Auth::XApiKey, _) => (HeaderName::from_static("x-api-key"), key()),
+        (Auth::SignIn | Auth::ClaudeLogin, _) => {
+            return Err(missing("Sign in to your coding agent with your own subscription to use this provider"));
         }
     };
     let mut value = HeaderValue::from_str(&secret).map_err(|_| missing("The provider key contains invalid characters"))?;

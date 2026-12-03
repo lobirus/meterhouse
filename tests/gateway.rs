@@ -66,7 +66,8 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":100}}\n\n",
             "data: [DONE]\n\n"
         )),
-        "/ok/chat" | "/ok/chat/completions" | "/listed/chat" | "/go/openai/v1/chat/completions" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+        "/ok/chat" | "/ok/chat/completions" | "/listed/chat" | "/go/openai/v1/chat/completions"
+        | "/go/openai/v1/responses" | "/go/anthropic/v1/messages" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})).into_response(),
         "/claude/messages" => {
             let body = concat!(
@@ -275,6 +276,45 @@ async fn a_claude_login_reaches_anthropic_and_nobody_else() {
     let rows = g.usage("provider", 4).await;
     let seat = rows.iter().find(|r| r["name"] == "claude-seat").unwrap();
     assert_eq!((&seat["cost_nanousd"], &seat["seat_value_nanousd"]), (&json!(0), &json!(6_000_000)));
+}
+
+#[tokio::test]
+async fn a_coding_agent_uses_its_own_sign_in() {
+    let g = Gateway::start("own_sign_in").await;
+    let send = |path: &str, model: &str, header: &'static str, token: &str| {
+        let body = json!({"model": model, "messages": [{"role": "user", "content": "x"}]});
+        let r = g.post(path, body).header(header, token).header("x-meterhouse-key", &g.key);
+        r.header("x-opencode-session", "ses_1").header("x-org-id", "org_1").header("user-agent", "opencode/2").send()
+    };
+    for (path, model, header, token) in [
+        ("/opencode-go/v1/chat/completions", "m", "authorization", "Bearer person"),
+        ("/opencode-go/v1/responses", "opencode-go/m", "authorization", "Bearer person"),
+        ("/opencode-go/v1/messages", "m", "x-api-key", "person"),
+    ] {
+        assert_eq!(send(path, model, header, token).await.unwrap().status(), 200, "{path}");
+        let seen = g.seen().pop().unwrap();
+        assert!(seen.path.starts_with("/go/"));
+        assert_eq!(serde_json::from_slice::<Value>(&seen.body).unwrap()["model"], "m");
+        assert_eq!(seen.headers["authorization"], "Bearer person");
+        for (name, value) in [("x-opencode-session", "ses_1"), ("x-org-id", "org_1"), ("user-agent", "opencode/2")] {
+            assert_eq!(seen.headers[name], value);
+        }
+        assert!(!seen.headers.contains_key("x-api-key") && !format!("{:?}", seen.headers).contains("mh-"), "{path}");
+    }
+
+    // It counts for the person whose key it came with.
+    assert_eq!(g.usage("user", 3).await[0]["name"], "anna@example.com");
+
+    // Without the provider's own address, nobody knows whose sign-in this is. A Claude login is never Go's.
+    let refused = [("/v1/chat/completions", "Bearer person"), ("/opencode-go/v1/chat/completions", "Bearer sk-ant-oat01-x")];
+    for (path, token) in refused {
+        assert_eq!(send(path, "opencode-go/m", "authorization", token).await.unwrap().status(), 401);
+    }
+    // A provider that Meterhouse has a key for does not get the person's sign-in.
+    send("/priced/v1/chat/completions", "m", "authorization", "Bearer person").await.unwrap();
+    let seen = g.seen().pop().unwrap();
+    assert!(!format!("{:?}", seen.headers).contains("person"), "sign-in leaked to {}", seen.path);
+    assert_eq!(g.seen().len(), 4, "the refused requests stayed here");
 }
 
 // The command and the fake sign-in page have to run at the same time.
