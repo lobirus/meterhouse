@@ -39,6 +39,10 @@ pub struct Caller {
     pub project: Option<String>,
 }
 
+const CALLER: &str = "SELECT k.id AS key_id, k.user_id, u.team_id, k.project_id, k.prefix AS key, u.email, t.name AS team, p.name AS project
+    FROM api_keys k JOIN users u ON u.id = k.user_id LEFT JOIN teams t ON t.id = u.team_id LEFT JOIN projects p ON p.id = k.project_id
+    WHERE k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL";
+
 #[derive(sqlx::FromRow, serde::Serialize)]
 pub struct KeyRow {
     pub prefix: String,
@@ -138,15 +142,19 @@ impl Store {
     }
 
     pub async fn caller(&self, key: &str) -> sqlx::Result<Option<Caller>> {
-        sqlx::query_as(
-            "SELECT k.id AS key_id, k.user_id, u.team_id, k.project_id, k.prefix AS key, u.email, t.name AS team, p.name AS project
-             FROM api_keys k JOIN users u ON u.id = k.user_id
-             LEFT JOIN teams t ON t.id = u.team_id LEFT JOIN projects p ON p.id = k.project_id
-             WHERE k.hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL",
-        )
-        .bind(hash(key))
-        .fetch_optional(&self.pool)
-        .await
+        sqlx::query_as(&format!("{CALLER} AND k.hash = $1")).bind(hash(key)).fetch_optional(&self.pool).await
+    }
+
+    /// Someone who tries a model in the console. That counts under a key of its own, which nobody knows.
+    pub async fn in_console(&self, user: i64, email: &str) -> Result<Caller> {
+        const TITLE: &str = "Console";
+        let sql = format!("{CALLER} AND k.user_id = $1 AND k.title = $2 LIMIT 1");
+        let find = || sqlx::query_as(&sql).bind(user).bind(TITLE).fetch_optional(&self.pool);
+        if let Some(caller) = find().await? {
+            return Ok(caller);
+        }
+        self.create_key(email, &KeySettings { title: Some(TITLE.into()), ..KeySettings::default() }).await?;
+        find().await?.context("the key was revoked")
     }
 
     /// The person with this email address, or the only person there is.

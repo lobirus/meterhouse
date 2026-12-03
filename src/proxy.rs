@@ -24,6 +24,7 @@ use crate::{
     cache::Answer,
     config::{Auth, Billing, Provider},
     guard::{self, Act, Guard, Hidden, Restore},
+    prompts,
     routing::{Target, provider, resolve},
     rules::{self, Rule, Ticket, What},
     server::{Api, App, authenticate, claude_login, error, error_json, own_sign_in},
@@ -34,7 +35,7 @@ use crate::{
 };
 
 /// Top-level fields of a request. Values keep the exact text the client sent.
-type Fields = IndexMap<String, Box<RawValue>>;
+pub type Fields = IndexMap<String, Box<RawValue>>;
 
 /// How the provider's protocol relates to the client's.
 #[derive(Clone, Copy, PartialEq)]
@@ -136,7 +137,8 @@ pub fn new_record(caller: Caller, api: Api, headers: &HeaderMap, requested: &str
     }
 }
 
-async fn answer(
+/// Answers a person's request.
+pub async fn answer(
     app: Arc<App>,
     api: Api,
     only: Option<String>,
@@ -155,6 +157,13 @@ async fn answer(
     let Some(mut fields) = fields else {
         return error(api, StatusCode::BAD_REQUEST, if api.is_form() { "model is missing" } else { "The request body is not a JSON object" });
     };
+    let prompt = match prompts::apply(&app.store.pool, api, &mut fields).await {
+        Ok(prompt) => prompt,
+        Err(problem) => return error(api, StatusCode::BAD_REQUEST, &format!("Prompt: {problem:#}")),
+    };
+    if prompt.is_some() {
+        body = serde_json::to_vec(&fields).expect("it was JSON before").into();
+    }
     let field = |name: &str| fields.get(name).and_then(|v| serde_json::from_str::<Value>(v.get()).ok());
     let Some(Value::String(requested)) = field("model") else {
         return error(api, StatusCode::BAD_REQUEST, "model is missing");
@@ -171,6 +180,7 @@ async fn answer(
     let billing = config.providers[&first.0].billing;
     let mut record = new_record(caller, api, &headers, &requested, first, billing);
     record.streamed = field("stream") == Some(Value::Bool(true));
+    record.tags.extend(prompt.map(|p| format!("prompt:{p}")));
     let mut call = Call::new(app.clone(), api, record);
     call.client_usage = field("stream_options").is_some_and(|o| o["include_usage"] == true);
 

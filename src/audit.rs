@@ -88,7 +88,7 @@ async fn target(db: &PgPool, path: &str) -> String {
 pub async fn watch(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     let path = parts.extensions.get::<MatchedPath>().map(|p| p.as_str().trim_start_matches("/api/").to_string());
-    let Some(path) = path.filter(|p| parts.method != Method::GET && p != "preferences" && p != "logout") else {
+    let Some(path) = path.filter(|p| parts.method != Method::GET && !["preferences", "logout", "try"].contains(&p.as_str())) else {
         return next.run(Request::from_parts(parts, body)).await;
     };
     let Ok(body) = to_bytes(body, 8 * 1024 * 1024).await else {

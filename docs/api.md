@@ -42,6 +42,12 @@ Every rule has `title`, `enabled`, `who` (such as `["team:Sales", "person:ana@ex
 - `GET /api/providers`, `PUT /api/providers/{name}` with `{"settings": {…}, "key": "…"}`, `DELETE /api/providers/{name}` to forget what was saved. A new server needs a `template` (`vllm`, `sglang`, `azure`, `generic`, or `mcp` for tools) and a `base_url` in its settings.
 - `GET /api/tools`: the tools of every MCP server.
 
+## Prompts
+
+- `GET /api/prompts`, `PUT /api/prompts/{name}` with `{"text"}` adds a version, `DELETE /api/prompts/{name}`.
+
+Requests use one with `"prompt": {"id": "support", "variables": {"customer": "Ana"}}`, in Chat Completions, Responses and Messages. `{{customer}}` in its text is filled in. Add `"version": "3"` to stay with that version.
+
 ## Meterhouse itself
 
 - `GET /api/settings`, `PUT /api/settings/{section}` and `POST /api/settings/{section}/test`. Sections are `general`, `email`, `sso`, `alerts` and `export`.

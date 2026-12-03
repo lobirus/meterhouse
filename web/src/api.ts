@@ -25,6 +25,7 @@ export interface Provider {
   enabled: boolean; pass: boolean; tools: boolean; built_in: boolean; in_file: boolean; key_in_file: boolean; has_key: boolean
   problem: string | null; models: number
 }
+export interface Prompt { name: string; version: number; text: string; who: string; at: string }
 export interface ToolServer {
   name: string; title: string; problem: string | null
   tools: { name: string; description?: string; inputSchema?: { properties?: Record<string, { type?: string; description?: string }> } }[]

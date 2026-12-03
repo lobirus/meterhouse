@@ -9,6 +9,7 @@ use std::{
 use anyhow::anyhow;
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{ConnectInfo, FromRequestParts, Path, State},
     http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts},
     response::{IntoResponse, Redirect, Response},
@@ -25,10 +26,11 @@ use crate::{
     config::{self, Auth, Billing},
     mcp, notify, options,
     people::{self, Me, Role},
+    prompts, proxy,
     report::{self, Filter, Page},
     routing::Route,
     rules::{Each, Rule, What},
-    server::{App, bearer},
+    server::{Api, App, bearer},
     scim, settings, sign_in, sso,
     store::{Caller, KEY_PREFIX, KeySettings},
     telemetry,
@@ -146,6 +148,9 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/providers", get(providers))
         .route("/api/providers/{name}", put(change_provider).delete(remove_provider))
         .route("/api/tools", get(tools))
+        .route("/api/try", post(try_model))
+        .route("/api/prompts", get(all_prompts))
+        .route("/api/prompts/{name}", put(save_prompt).delete(remove_prompt))
         .route("/api/routes", get(routes))
         .route("/api/routes/{name}", put(set_route))
         .route("/api/subscriptions", get(subscriptions))
@@ -588,6 +593,40 @@ async fn change_provider(
 async fn remove_provider(State(app): State<Arc<App>>, _: Admin, Path(name): Path<String>) -> Reply {
     settings::remove_provider(&app.store, &name).await?;
     app.reload().await?;
+    DONE
+}
+
+/// Answers like the gateway does, for someone signed in to the console.
+async fn try_model(State(app): State<Arc<App>>, me: Me, body: Bytes) -> Result<Response, Problem> {
+    let caller = app.store.in_console(me.id, &me.email).await?;
+    // A separate task, so usage is still recorded when the browser leaves.
+    Ok(tokio::spawn(proxy::answer(app, Api::Chat, None, caller, HeaderMap::new(), body, true)).await?)
+}
+
+async fn all_prompts(State(app): State<Arc<App>>, _: Me) -> Reply {
+    Ok(Json(json!(prompts::list(&app.store.pool).await?)))
+}
+
+#[derive(Deserialize)]
+struct PromptText {
+    text: String,
+}
+
+fn may_write(me: &Me) -> Result<(), Problem> {
+    match me.role {
+        Role::Admin | Role::Manager => Ok(()),
+        _ => Err(Problem(StatusCode::FORBIDDEN, "Only administrators and managers can change prompts".into())),
+    }
+}
+
+async fn save_prompt(State(app): State<Arc<App>>, me: Me, Path(name): Path<String>, Json(body): Json<PromptText>) -> Reply {
+    may_write(&me)?;
+    Ok(Json(json!({"version": prompts::save(&app.store.pool, &name, &body.text, &me.email).await?})))
+}
+
+async fn remove_prompt(State(app): State<Arc<App>>, me: Me, Path(name): Path<String>) -> Reply {
+    may_write(&me)?;
+    prompts::remove(&app.store.pool, &name).await?;
     DONE
 }
 

@@ -25,6 +25,7 @@ const actions: Record<string, string> = {
   'POST rules': 'Added a rule', 'PUT rules/{id}': 'Changed a rule', 'DELETE rules/{id}': 'Removed a rule',
   'PUT providers/{name}': 'Changed a provider', 'DELETE providers/{name}': 'Removed a provider', 'PUT routes/{name}': 'Changed a model name',
   'POST subscriptions/{name}': 'Started a provider sign-in', 'DELETE subscriptions/{name}': 'Ended a provider sign-in',
+  'PUT prompts/{name}': 'Changed a prompt', 'DELETE prompts/{name}': 'Removed a prompt',
   'PUT settings/{name}': 'Changed settings', 'POST settings/{name}/test': 'Tested settings', 
   'POST scim/v2/Users': 'Added a person', 'PUT scim/v2/Users/{id}': 'Changed a person', 'PATCH scim/v2/Users/{id}': 'Changed a person', 'DELETE scim/v2/Users/{id}': 'Disabled a person',
   'POST forgot': 'Asked for a new password',

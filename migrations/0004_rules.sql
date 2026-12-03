@@ -65,3 +65,13 @@ CREATE TABLE audit (
     address TEXT
 );
 CREATE INDEX audit_at ON audit (at);
+
+-- Instructions that apps use by name. Every change adds a version.
+CREATE TABLE prompts (
+    name    TEXT NOT NULL,
+    version INT NOT NULL,
+    text    TEXT NOT NULL,
+    who     TEXT NOT NULL,
+    at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (name, version)
+);

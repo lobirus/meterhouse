@@ -10,6 +10,7 @@ mod mcp;
 mod notify;
 mod options;
 mod people;
+mod prompts;
 mod proxy;
 mod report;
 mod routing;
