@@ -68,7 +68,16 @@ DATABASE_URL=$2
 EOF
         )
     fi
+    if ! grep -q '^METERHOUSE_SECRET=' "$1/secrets.env"; then
+        cat >>"$1/secrets.env" <<EOF
+
+# Encrypts the keys and sign-ins saved in the database. They cannot be read without it.
+METERHOUSE_SECRET=$(random)
+EOF
+    fi
 }
+
+random() { od -An -tx1 -N24 /dev/urandom | tr -d ' \n'; }
 
 # wait_until_ready FOLDER LOG_COMMAND
 wait_until_ready() {
@@ -82,22 +91,22 @@ wait_until_ready() {
     done
 }
 
-# finish FOLDER COMMAND RESTART_COMMAND
+# finish FOLDER COMMAND HOST
 finish() {
-    case $address in 0.0.0.0:*) address=$(hostname):$port ;; esac
-    say "Meterhouse is running at http://$address"
-    if [ -n "$first" ] && [ -t 0 ]; then
-        printf 'Your email address, for your first key: '
-        read -r email
-        [ -z "$email" ] || $2 key create "$email" || true
+    say "Meterhouse $("$here/meterhouse" --version | cut -d' ' -f2) is running"
+    # Works until there is an administrator.
+    if link=$(${2#sudo } setup 2>/dev/null); then
+        case $address in 0.0.0.0:*) link=$(echo "$link" | sed "s#//localhost:#//$3:#") ;; esac
+        printf '\nSet it up in your browser:\n\n    %s\n' "$link"
+        if [ "$(uname -s)" = Linux ] && [ "${address%:*}" = 127.0.0.1 ]; then
+            printf '\nIf your browser is on another computer, run this there first:\n\n    ssh -L %s:127.0.0.1:%s %s@%s\n' \
+                "$port" "$port" "${SUDO_USER:-root}" "$3"
+        fi
     fi
     cat <<EOF
 
-Create a key:      $2 key create name@example.com --project website
-Add providers:     edit $1/secrets.env
-Other settings:    edit $1/meterhouse.toml
-Then restart:      $3
-See usage:         $2 usage
+Or set it up with commands:   $2 help
+Or with files:                $1/meterhouse.toml and secrets.env
 EOF
 }
 
@@ -160,7 +169,7 @@ EOF
     systemctl enable -q meterhouse
     systemctl restart meterhouse
     wait_until_ready $etc "sudo journalctl -u meterhouse -n 20"
-    finish $etc "sudo meterhouse" "sudo systemctl restart meterhouse"
+    finish $etc "sudo meterhouse" "$(hostname -I | cut -d' ' -f1)"
 }
 
 # Creates the database and prints its address.
@@ -173,7 +182,7 @@ ubuntu_database() {
         [ $i -lt 30 ] || die "PostgreSQL did not start"
         sleep 1
     done
-    password=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
+    password=$(random)
     [ "$(pg -c "SELECT 1 FROM pg_roles WHERE rolname = 'meterhouse'")" = 1 ] || pg -c "CREATE ROLE meterhouse LOGIN"
     echo "ALTER ROLE meterhouse PASSWORD '$password'" | pg
     [ "$(pg -c "SELECT 1 FROM pg_database WHERE datname = 'meterhouse'")" = 1 ] ||
@@ -271,7 +280,7 @@ macos() {
             break
         fi
     done
-    finish "$root" "$command" "launchctl kickstart -k gui/$(id -u)/io.meterhouse.gateway"
+    finish "$root" "$command" "$(hostname)"
 }
 
 case $(uname -s) in

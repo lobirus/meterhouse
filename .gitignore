@@ -1,6 +1,8 @@
 /target
 /dist
 /dev
+/web/node_modules
+/web/dist
 secrets.env
 .DS_Store
 .env

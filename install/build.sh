@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the downloads into dist/. Run on a Mac with Xcode, Rust and Docker.
+# Builds the downloads into dist/. Run on a Mac with Xcode, Rust, Node and Docker.
 #
 #   install/build.sh [macos] [linux]
 set -eu
@@ -88,5 +88,6 @@ linux() {
     for arch in aarch64 x86_64; do pack "ubuntu-$arch" dist/cache/linux-$arch/meterhouse; done
 }
 
+(cd web && npm ci --no-audit --no-fund && npm run build)
 cp install/install.sh dist/
 for target in ${*:-macos linux}; do $target; done

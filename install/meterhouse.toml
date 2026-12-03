@@ -1,5 +1,5 @@
 # Meterhouse settings. Provider keys belong in secrets.env, next to this file.
-# Restart Meterhouse after changing either file.
+# Everything here wins over the console and applies within seconds. Only "listen" needs a restart.
 
 # Use "0.0.0.0:4100" to accept other computers. Put HTTPS in front of it outside a private network.
 listen = "127.0.0.1:4100"
