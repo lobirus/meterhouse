@@ -26,7 +26,7 @@ use crate::{
     guard::{self, Act, Guard, Hidden, Restore},
     prompts,
     routing::{Target, provider, resolve},
-    rules::{self, Rule, Ticket, What},
+    rules::{self, Limit, Measure, Rule, Then, Ticket, What},
     server::{Api, App, authenticate, claude_login, error, error_json, own_sign_in},
     sign_in, sse,
     store::{Caller, Kept, Outcome, Record, hash},
@@ -228,7 +228,7 @@ pub async fn answer(
             if let Some(answer) = app.cache.get(&key) {
                 return call.repeat(answer);
             }
-            let meaning = match cache::question(&body).filter(|_| !cache.embed.is_empty()) {
+            let meaning = match cache::question(&body).filter(|_| !cache.embed.is_empty() && matches!(api, Api::Chat | Api::Messages | Api::Responses)) {
                 Some((question, rest)) => {
                     let numbers = numbers(&app, &call.record.caller, &cache.embed, &question).await;
                     numbers.map(|n| Meaning::new(&format!("{name}{rest}"), n))
@@ -383,17 +383,28 @@ pub async fn pass(app: Arc<App>, name: &str, path: &str, method: Method, headers
         Ok(_) => return refuse(StatusCode::FORBIDDEN, &format!("An administrator has to allow this first, with pass = true for {name}")),
         Err(message) => return refuse(StatusCode::NOT_FOUND, &message),
     };
+    // Dots in a path can lead out of the part of the provider that is open.
+    let full = |path: &str| reqwest::Url::parse(&provider.url(&format!("/{path}"))).map(String::from).unwrap_or_default();
+    let (base, url) = (full(""), full(path));
+    let Some(path) = url.strip_prefix(&base) else { return refuse(StatusCode::BAD_REQUEST, "This path is not valid") };
     let target = (name.to_string(), path.split('?').next().unwrap_or_default().to_string());
     let asked = format!("{name}/{}", target.1);
     let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&caller)).collect();
     // The model is somewhere inside, or in a file sent earlier, so every model here has to be allowed.
     let elsewhere = |m: &String| m.split_once('/').is_some_and(|(p, _)| p != name && (p == "tools" || config.providers.contains_key(p)));
-    let blocked = rules.iter().any(|r| matches!(r.what, What::Block) && !r.models.iter().all(elsewhere));
+    let here = |r: &&&Rule| r.models.is_empty() || !r.models.iter().all(elsewhere);
+    let blocked = rules.iter().filter(here).any(|r| matches!(r.what, What::Block));
     if blocked || !rules::allowed(&rules, &format!("{name}/\0"), &(name.into(), "\0".into())) {
         return refuse(StatusCode::FORBIDDEN, "You may not use every model of this provider, and this kind of request does not show which one it is for");
     }
-    if rules.iter().any(|r| matches!(r.what, What::Guard(_)) && r.covers(&asked, &target)) {
+    if rules.iter().filter(here).any(|r| matches!(r.what, What::Guard(_))) {
         return refuse(StatusCode::FORBIDDEN, "A guardrail applies to you, and it cannot check this kind of request");
+    }
+    // Reading and sending files is free.
+    let free = [Method::GET, Method::HEAD, Method::DELETE].contains(&method) || ["files", "uploads"].contains(&path.split(['/', '?']).next().unwrap_or_default());
+    let counted = |l: &Limit| l.then == Then::Stop && matches!(l.measure, Measure::Cost | Measure::Tokens);
+    if !free && rules.iter().filter(here).any(|r| matches!(&r.what, What::Limit(l) if counted(l))) {
+        return refuse(StatusCode::FORBIDDEN, "A budget applies to you, and this kind of request does not show what it costs");
     }
     match app.meters.check(&app.store.pool, &config.time_zone, &rules, &caller, &asked, &target).await {
         Ok(None) => {}
@@ -411,7 +422,7 @@ pub async fn pass(app: Arc<App>, name: &str, path: &str, method: Method, headers
     let record = new_record(caller, Api::Other, &headers, &asked, target, provider.billing);
     let mut call = Call::new(app.clone(), Api::Other, record);
     call.running = Some(running);
-    let sent = app.http.request(method, provider.url(&format!("/{path}"))).headers(out).body(body).send().await;
+    let sent = app.http.request(method, &url).headers(out).body(body).send().await;
     call.record.attempts = 1;
     call.record.status = sent.as_ref().map_or(502, |r| r.status().as_u16());
     call.record.outcome = if call.record.status < 400 { Outcome::Ok } else { Outcome::Error };

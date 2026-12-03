@@ -260,7 +260,7 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
             }
         }
         Command::Key(Key::Revoke { prefix }) => {
-            store.revoke_key(&prefix, Scope::default()).await?;
+            store.revoke_key(&prefix).await?;
             println!("Revoked {prefix}");
         }
         Command::Provider(Provider::List) => {

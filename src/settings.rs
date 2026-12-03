@@ -10,6 +10,7 @@ use crate::{
     options::SAVED,
     routing::Route,
     rules::Rule,
+    server::App,
     store::Store,
 };
 
@@ -154,6 +155,18 @@ pub async fn set_rule(store: &Store, id: Option<i64>, rule: &Rule) -> Result<()>
         0 => bail!("that rule was removed"),
         _ => Ok(()),
     }
+}
+
+/// Rules name people and teams, so they follow when a name changes.
+pub async fn rename_in_rules(app: &App, old: &str, new: &str) -> Result<()> {
+    for rule in app.config().rules.iter().filter(|r| r.who.iter().any(|w| w.eq_ignore_ascii_case(old))) {
+        let mut rule = rule.clone();
+        rule.who.iter_mut().filter(|w| w.eq_ignore_ascii_case(old)).for_each(|w| *w = new.into());
+        if let Some(id) = rule.id {
+            set_rule(&app.store, Some(id), &rule).await?;
+        }
+    }
+    app.reload().await
 }
 
 pub async fn remove_rule(store: &Store, id: i64) -> Result<()> {

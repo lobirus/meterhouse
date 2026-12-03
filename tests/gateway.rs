@@ -19,6 +19,7 @@ use axum::{
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use sqlx::{Connection, Executor};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone)]
 struct Seen {
@@ -545,7 +546,35 @@ async fn the_console_sets_up_and_respects_roles() {
     assert_eq!(anna.send("PUT", "preferences", json!({"theme": "dark"})).await.0, 200);
     assert_eq!(anna.get("me").await["preferences"], json!({"theme": "dark"}));
     let boss_prefix = &boss_key["key"].as_str().unwrap()[..11];
-    assert_eq!(anna.send("DELETE", &format!("keys/{boss_prefix}"), Value::Null).await.0, 400, "not her key");
+    assert_eq!(anna.send("DELETE", &format!("keys/{boss_prefix}"), Value::Null).await.0, 403, "not her key");
+
+    // Viewers and managers see more than they may change.
+    let invite = async |email: &str, role: &str| {
+        let (_, made) = admin.send("POST", "people", json!({"email": email, "role": role, "team": "Sales"})).await;
+        join(&g, made["link"].as_str().unwrap(), email).await
+    };
+    let (vic, mia) = (invite("vic@example.com", "viewer").await, invite("mia@example.com", "manager").await);
+    assert_eq!(admin.send("PUT", "settings/email", json!({"from": "ai@example.com", "postmark": "post-secret"})).await.0, 200);
+    assert_eq!(admin.send("PUT", "settings/alerts", json!({"to": ["https://hooks.example.com/hook-secret"]})).await.0, 200);
+    let audit = vic.get("audit").await.to_string();
+    assert!(audit.contains("hooks.example.com") && !audit.contains("hook-secret") && !audit.contains("post-secret"));
+    let key = format!("keys/{boss_prefix}");
+    for (who, change) in [(&vic, "DELETE"), (&mia, "DELETE"), (&vic, "PUT")] {
+        assert_eq!(who.send(change, &key, json!({})).await.0, 403);
+    }
+    assert_eq!(admin.send("PUT", &key, json!({"title": "CI", "expires_at": "2099-01-01T00:00:00Z"})).await.0, 200);
+    assert_eq!(admin.send("PUT", &key, json!({"project": "web"})).await.0, 200);
+    let keys = admin.get("keys").await;
+    let key = keys.as_array().unwrap().iter().find(|k| k["prefix"] == *boss_prefix).unwrap();
+    assert_eq!((&key["title"], &key["project"], &key["expires_at"]), (&json!("CI"), &json!("web"), &json!("2099-01-01T00:00:00Z")));
+    let limit = |amount: i64| json!({"title": amount.to_string(), "kind": "limit", "measure": "cost", "amount": amount, "who": ["team:Sales"]});
+    assert_eq!(admin.send("POST", "rules", limit(1)).await.0, 200);
+    assert_eq!(mia.send("POST", "rules", limit(2)).await.0, 200);
+    for rule in mia.get("rules").await.as_array().unwrap() {
+        let status = if rule["title"] == "1" { 403 } else { 200 };
+        assert_eq!(mia.send("PUT", &format!("rules/{}", rule["id"]), limit(3)).await.0, status, "{rule}");
+        assert_eq!(mia.send("DELETE", &format!("rules/{}", rule["id"]), Value::Null).await.0, status, "{rule}");
+    }
 
     // Disabling someone stops their keys and signs them out.
     let people = admin.get("people").await;
@@ -679,12 +708,21 @@ async fn tools_follow_rules_and_keys_can_manage() {
         models = ["tools/crm/erase", "part/secret"]
         [[rules]]
         kind = "allow"
-        models = ["priced/*", "open/*", "part/*"]
+        models = ["priced/*", "open/*", "part/*", "guarded/*"]
         [[rules]]
         kind = "guard"
         models = ["tools/*"]
-        find = ["email"]
+        find = ["email", "card"]
         answers = true
+        [[rules]]
+        kind = "guard"
+        models = ["guarded/one"]
+        find = ["email"]
+        [[rules]]
+        kind = "limit"
+        models = ["priced/*", "open/*"]
+        measure = "cost"
+        amount = 1000
     "#;
     let g = Gateway::with("tools", rules).await;
     let up = g.up.clone();
@@ -709,6 +747,9 @@ async fn tools_follow_rules_and_keys_can_manage() {
     let sent = g.seen().last().unwrap().clone();
     assert_eq!(sent.headers["authorization"], "Bearer tool-secret");
     assert!(String::from_utf8_lossy(&sent.body).contains("[EMAIL_1]"));
+    ask("/mcp/crm", "tools/call", json!({"name": "find", "arguments": {"card": 4242424242424242_i64}})).await;
+    assert!(String::from_utf8_lossy(&g.seen().last().unwrap().body).contains(r#""card":"[CARD_1]""#));
+    let sent = g.seen().last().unwrap().clone();
     assert_eq!(ask("/mcp/crm", "tools/call", json!({"name": "erase"})).await["isError"], true);
     assert_eq!(g.seen().last().unwrap().body, sent.body, "nothing was sent");
 
@@ -724,15 +765,26 @@ async fn tools_follow_rules_and_keys_can_manage() {
     // The rest of a provider's API, unless it is a way around a rule.
     let get = async |path: &str| g.http.get(format!("{}/pass/{path}", g.url)).bearer_auth(&g.key).send().await.unwrap();
     assert_eq!(get("open/files").await.status(), 404);
-    for name in ["open", "part"] {
+    for name in ["open", "part", "guarded"] {
         let settings = json!({"template": "generic", "base_url": format!("{up}/open")});
         assert_eq!(add(name, settings).await.0, 200);
     }
     assert_eq!(get("open/files").await.status(), 403, "it is off");
     assert_eq!(add("open", json!({"pass": true})).await.0, 200);
     assert_eq!(add("part", json!({"pass": true})).await.0, 200);
+    assert_eq!(add("guarded", json!({"pass": true})).await.0, 200);
     assert_eq!(get("open/files").await.json::<Value>().await.unwrap()["key"], "Bearer tool-secret");
     assert_eq!(get("part/files").await.status(), 403, "one of its models is blocked");
+    assert_eq!(get("guarded/files").await.status(), 403, "a guardrail covers one of its models");
+    // Written by hand, because clients tidy up dots in an address.
+    let mut raw = tokio::net::TcpStream::connect(g.url.trim_start_matches("http://")).await.unwrap();
+    let request = format!("GET /pass/open/x/../../../files HTTP/1.1\r\nhost: x\r\nconnection: close\r\nauthorization: Bearer {}\r\n\r\n", g.key);
+    raw.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    raw.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 400"), "that is outside: {reply}");
+    let paid = g.post("/pass/open/chat/completions", json!({})).bearer_auth(&g.key).send().await.unwrap();
+    assert_eq!(paid.status(), 403, "nobody would know what it costs");
 
     // A company's sign-in service adds people and takes their access away.
     let scim = async |method: &str, path: &str, body: Value| {
@@ -749,6 +801,10 @@ async fn tools_follow_rules_and_keys_can_manage() {
     assert_eq!(g.chat("priced/m", false).await.status(), 401);
     assert_eq!(scim("PUT", &format!("Users/{id}"), json!({"userName": "anna@example.com", "active": true})).await.1["active"], true);
     assert_eq!(g.chat("priced/m", false).await.status(), 200);
+    let mine = json!({"kind": "block", "models": ["priced/m"], "who": ["person:anna@example.com"]});
+    assert_eq!(admin.send("POST", "rules", mine).await.0, 200);
+    assert_eq!(scim("PUT", &format!("Users/{id}"), json!({"userName": "anna@new.example.com"})).await.0, 200);
+    assert_eq!(g.chat("priced/m", false).await.status(), 403, "rules follow her to her new address");
     assert_eq!(scim("POST", "Users", json!({"userName": "new@example.com"})).await.0, 201);
     assert_eq!(scim("POST", "Users", json!({"userName": "new@example.com"})).await.0, 409);
     assert_eq!(scim("GET", "Users?count=1", Value::Null).await.1["totalResults"], 3);

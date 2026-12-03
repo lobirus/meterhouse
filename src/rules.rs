@@ -28,6 +28,9 @@ pub struct Rule {
     pub title: String,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// Managers can change only what managers made.
+    #[serde(default)]
+    pub by_manager: bool,
     /// `team:Sales`, `person:ana@example.com`, `project:website` or `key:mh-abcd1234`. Empty means everyone.
     #[serde(default)]
     pub who: Vec<String>,

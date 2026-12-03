@@ -19,7 +19,7 @@ use axum_extra::extract::Query;
 use chrono::{TimeDelta, Utc};
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     audit,
@@ -433,13 +433,27 @@ async fn create_key(State(app): State<Arc<App>>, me: Me, Json(body): Json<NewKey
     Ok(Json(json!({"key": key})))
 }
 
-async fn change_key(State(app): State<Arc<App>>, me: Me, Path(prefix): Path<String>, Json(body): Json<KeySettings>) -> Reply {
-    app.store.change_key(&prefix, me.scope(), &body).await?;
+/// People change their own keys, and those of the people they manage.
+async fn may_change_key(app: &App, me: &Me, prefix: &str) -> Result<(), Problem> {
+    let owner: Option<i64> = sqlx::query_scalar("SELECT user_id FROM api_keys WHERE prefix = $1").bind(prefix).fetch_optional(&app.store.pool).await?;
+    match owner {
+        Some(owner) if owner == me.id => Ok(()),
+        owner => may_manage(app, me, owner.unwrap_or(0)).await,
+    }
+}
+
+async fn change_key(State(app): State<Arc<App>>, me: Me, Path(prefix): Path<String>, Json(body): Json<Map<String, Value>>) -> Reply {
+    may_change_key(&app, &me, &prefix).await?;
+    // What was not sent stays as it is.
+    let mut settings = json!(app.store.key_settings(&prefix).await?);
+    settings.as_object_mut().expect("it has fields").extend(body);
+    app.store.change_key(&prefix, &serde_json::from_value(settings)?).await?;
     DONE
 }
 
 async fn revoke_key(State(app): State<Arc<App>>, me: Me, Path(prefix): Path<String>) -> Reply {
-    app.store.revoke_key(&prefix, me.scope()).await?;
+    may_change_key(&app, &me, &prefix).await?;
+    app.store.revoke_key(&prefix).await?;
     DONE
 }
 
@@ -782,8 +796,9 @@ async fn may_rule(app: &App, me: &Me, rule: &Rule) -> Result<(), Problem> {
     }
 }
 
-async fn add_rule(State(app): State<Arc<App>>, me: Me, Json(rule): Json<Rule>) -> Reply {
+async fn add_rule(State(app): State<Arc<App>>, me: Me, Json(mut rule): Json<Rule>) -> Reply {
     may_rule(&app, &me, &rule).await?;
+    rule.by_manager = me.role == Role::Manager;
     settings::set_rule(&app.store, None, &rule).await?;
     app.reload().await?;
     DONE
@@ -792,12 +807,16 @@ async fn add_rule(State(app): State<Arc<App>>, me: Me, Json(rule): Json<Rule>) -
 async fn saved_rule(app: &App, me: &Me, id: i64) -> Result<(), Problem> {
     let config = app.config();
     let rule = config.rules.iter().find(|r| r.id == Some(id)).ok_or_else(|| anyhow!("That rule was removed"))?;
+    if me.role != Role::Admin && !rule.by_manager {
+        return Err(Problem(StatusCode::FORBIDDEN, "An administrator made this rule".into()));
+    }
     may_rule(app, me, rule).await
 }
 
-async fn change_rule(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>, Json(rule): Json<Rule>) -> Reply {
+async fn change_rule(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>, Json(mut rule): Json<Rule>) -> Reply {
     saved_rule(&app, &me, id).await?;
     may_rule(&app, &me, &rule).await?;
+    rule.by_manager = me.role == Role::Manager;
     settings::set_rule(&app.store, Some(id), &rule).await?;
     app.reload().await?;
     DONE
@@ -826,15 +845,7 @@ async fn add_team(State(app): State<Arc<App>>, _: Admin, Json(body): Json<TeamNa
 
 async fn rename_team(State(app): State<Arc<App>>, _: Admin, Path(id): Path<i64>, Json(body): Json<TeamName>) -> Reply {
     let renamed = people::rename_team(&app.store.pool, id, &body.name).await?;
-    // Rules name teams, so they follow.
-    for rule in app.config().rules.iter().filter(|r| r.who.contains(&format!("team:{renamed}"))) {
-        let mut rule = rule.clone();
-        rule.who.iter_mut().filter(|w| **w == format!("team:{renamed}")).for_each(|w| *w = format!("team:{}", body.name.trim()));
-        if let Some(id) = rule.id {
-            settings::set_rule(&app.store, Some(id), &rule).await?;
-        }
-    }
-    app.reload().await?;
+    settings::rename_in_rules(&app, &format!("team:{renamed}"), &format!("team:{}", body.name.trim())).await?;
     DONE
 }
 

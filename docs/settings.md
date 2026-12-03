@@ -32,7 +32,7 @@ key_env = "GITHUB_TOKEN"
 # One that comes with Meterhouse. Several keys have spaces between them, and share the work.
 [providers.openai]
 key_env = "OPENAI_API_KEY"
-pass = true                          # also opens the rest of its API, at /pass/openai
+pass = true                          # also opens the rest of its API, at /pass/openai. People with a budget can only use files there, and those with a guardrail nothing
 
 # Names people can ask for.
 [routes]

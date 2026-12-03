@@ -19,7 +19,7 @@ All of them take filters: `from`, `to`, `user`, `team`, `project`, `provider`, `
 - `PUT /api/people/{id}` with any of `{"role", "team", "disabled"}`, `POST /api/people/{id}/link` for a new link.
 - `GET /api/teams`, `POST /api/teams` with `{"name"}`, `PUT` and `DELETE /api/teams/{id}`.
 - `GET /api/keys`, `POST /api/keys` with `{"email", "title", "project", "expires_at", "manages"}`, all optional. The answer has the `key`, which is not shown again.
-- `PUT /api/keys/{prefix}` with the same fields, `DELETE /api/keys/{prefix}` to revoke.
+- `PUT /api/keys/{prefix}` with the fields to change, `DELETE /api/keys/{prefix}` to revoke.
 
 Sign-in services can add and disable people through SCIM 2.0 at `/api/scim/v2`.
 

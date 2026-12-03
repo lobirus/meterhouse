@@ -98,7 +98,7 @@ function choose(kind: Rule['kind']) {
   form.value!.then = kind === 'guard' ? 'hide' : 'stop'
 }
 const key = (r: Rule) => r.id ?? `${r.title} ${describe(r)} ${r.who}`
-const fixed = computed(() => !edits || (!!form.value?.used && form.value.id === null))
+const fixed = computed(() => !edits || (!!form.value?.used && (form.value.id === null || (!admin && !form.value.by_manager))))
 
 const fieldsOf: Record<Rule['kind'], (keyof Rule)[]> = {
   limit: ['measure', 'amount', 'per', 'each', 'then'], allow: [], block: [], cache: ['minutes', 'each', 'embed', 'similar'], keep: ['days'],
@@ -139,6 +139,7 @@ const remove = () => attempt(async () => {
   <Drawer v-if="form" :title="form.title || (form.used ? describe(form) : 'Add a rule')" @close="form = undefined">
     <form class="form" @submit.prevent="save">
       <p v-if="form.used && form.id === null" class="quiet">This rule is set in <code>meterhouse.toml</code>.</p>
+      <p v-else-if="edits && fixed" class="quiet">An administrator made this rule.</p>
       <fieldset class="form" :disabled="fixed">
         <label class="field"><span>Kind</span>
           <select :value="form.kind" @change="choose(($event.target as HTMLSelectElement).value as Rule['kind'])">

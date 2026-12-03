@@ -142,7 +142,7 @@ pub async fn all(app: &App, config: &Config, user: i64, headers: &HeaderMap, onl
             let mut params = json!({});
             // Long lists come in pages.
             for _ in 0..50 {
-                let page = ask(app, name, provider, &key, "tools/list", &params).await?;
+                let page = ask(app, name, provider, user, &key, "tools/list", &params).await?;
                 tools.extend(page["tools"].as_array().cloned().unwrap_or_default());
                 match &page["nextCursor"] {
                     Value::String(next) => params = json!({"cursor": next}),
@@ -157,7 +157,7 @@ pub async fn all(app: &App, config: &Config, user: i64, headers: &HeaderMap, onl
     .await
 }
 
-async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, tool: &str, arguments: Value) -> Result<Value, String> {
+async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, tool: &str, mut arguments: Value) -> Result<Value, String> {
     let config = app.config();
     let provider = server(&config, name)?;
     let key = sign_in(name, provider, caller.user_id, headers)?;
@@ -171,8 +171,7 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
         call.refuse(StatusCode::FORBIDDEN, "not allowed", "");
         return Err(format!("You may not use {name}/{tool}. Ask an administrator for access"));
     }
-    // As text, because in arguments any name can hold anything.
-    let mut body: Bytes = json!({"input": arguments.to_string()}).to_string().into();
+    let mut body: Bytes = json!({"input": texts(&mut arguments)}).to_string().into();
     for rule in rules.iter().filter(|r| r.covers(&asked, &target)) {
         match &rule.what {
             What::Guard(guard) => {
@@ -185,8 +184,8 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
             _ => {}
         }
     }
-    let checked: Value = serde_json::from_slice(&body).unwrap_or_default();
-    let arguments: Value = serde_json::from_str(checked["input"].as_str().unwrap_or_default()).unwrap_or(arguments);
+    let checked: Value = serde_json::from_slice(&body).expect("hiding words keeps JSON valid");
+    put_back(&mut arguments, &checked["input"]);
     match app.meters.check(&app.store.pool, &config.time_zone, &rules, caller, &asked, &target).await {
         Ok(None) => {}
         Ok(Some(reached)) => {
@@ -199,7 +198,7 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
     call.record.attempts = 1;
 
     let sent = json!({"name": tool, "arguments": arguments});
-    let mut result = match ask(app, name, provider, &key, "tools/call", &sent).await {
+    let mut result = match ask(app, name, provider, caller.user_id, &key, "tools/call", &sent).await {
         Ok(result) => result,
         Err(problem) => {
             call.refuse(StatusCode::BAD_GATEWAY, "tool failed", "");
@@ -208,11 +207,11 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
     };
     let received = result.to_string();
     for guard in std::mem::take(&mut call.guards) {
-        let mut text = Value::String(result.to_string());
-        let found = guard::look(&guard, &mut text, &mut call.hidden.clone());
+        let mut parts = texts(&mut result);
+        let found = guard::look(&guard, &mut parts, &mut call.hidden.clone());
         match guard.then {
             _ if found.is_empty() => {}
-            Act::Hide => result = serde_json::from_str(text.as_str().unwrap_or_default()).map_err(|_| "The answer could not be checked")?,
+            Act::Hide => put_back(&mut result, &parts),
             Act::Note => call.note(&found),
             Act::Stop => {
                 call.refuse(StatusCode::BAD_REQUEST, "guardrail", "");
@@ -220,13 +219,51 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
             }
         }
     }
-    call.hidden.restore_all(&mut result);
+    let mut parts = texts(&mut result);
+    call.hidden.restore_all(&mut parts);
+    put_back(&mut result, &parts);
     call.record.status = 200;
     let failed = result["isError"] == true;
     call.record.outcome = if failed { Outcome::Error } else { Outcome::Ok };
     call.record.error = failed.then(|| "tool failed".into());
     call.finish(sent.to_string().into(), received.into());
     Ok(result)
+}
+
+/// Goes through every text, number and name. In arguments, each of them can hold anything.
+fn each(value: &mut Value, change: &mut impl FnMut(String) -> Option<String>) {
+    match value {
+        Value::String(text) => *value = change(text.clone()).unwrap_or_else(|| text.clone()).into(),
+        Value::Number(number) => {
+            if let Some(text) = change(number.to_string()) {
+                *value = text.into();
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| each(v, change)),
+        Value::Object(fields) => {
+            for (name, mut value) in std::mem::take(fields) {
+                let name = change(name.clone()).unwrap_or(name);
+                each(&mut value, change);
+                fields.insert(name, value);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn texts(value: &mut Value) -> Value {
+    let mut found = vec![];
+    each(value, &mut |text| {
+        found.push(Value::String(text));
+        None
+    });
+    found.into()
+}
+
+/// Puts changed texts where `texts` found them.
+fn put_back(value: &mut Value, texts: &Value) {
+    let mut texts = texts.as_array().into_iter().flatten();
+    each(value, &mut |old| texts.next()?.as_str().filter(|new| *new != old).map(String::from));
 }
 
 type Key = Option<(HeaderName, HeaderValue)>;
@@ -241,9 +278,9 @@ fn sign_in(name: &str, provider: &Provider, user: i64, headers: &HeaderMap) -> R
 }
 
 /// Asks a server something, in the session we have with it.
-async fn ask(app: &App, name: &str, provider: &Provider, key: &Key, method: &str, params: &Value) -> Result<Value, String> {
+async fn ask(app: &App, name: &str, provider: &Provider, user: i64, key: &Key, method: &str, params: &Value) -> Result<Value, String> {
     let who = key.as_ref().map_or(vec![], |(_, key)| hash(&String::from_utf8_lossy(key.as_bytes())).to_vec());
-    let id = format!("{name} {} {who:?}", provider.base_url);
+    let id = format!("{name} {user} {} {who:?}", provider.base_url);
     let known = app.sessions.lock().unwrap().get(&id).cloned();
     if let Some(session) = known {
         match send(app, provider, key, Some(&session), method, params).await {
@@ -348,4 +385,22 @@ async fn manage(app: &Arc<App>, headers: &HeaderMap, arguments: &Value) -> Resul
         _ => String::from_utf8_lossy(&body).into_owned(),
     };
     Ok(json!({"content": [{"type": "text", "text": text}], "isError": !status.is_success()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_part_of_arguments_can_be_hidden() {
+        let mut arguments = json!({"card": 4242424242424242_i64, "name": "a@b.com", "a@b.com": [1, "x\n\"y\""], "id": "a@b.com"});
+        let original = arguments.clone();
+        let mut parts = texts(&mut arguments);
+        assert_eq!(arguments, original);
+        let guard = guard::Guard { find: vec![guard::Find::Card, guard::Find::Email], ..Default::default() };
+        let mut hidden = guard::Hidden::default();
+        guard::look(&guard, &mut parts, &mut hidden);
+        put_back(&mut arguments, &parts);
+        assert_eq!(arguments, json!({"card": "[CARD_1]", "name": "[EMAIL_1]", "[EMAIL_1]": [1, "x\n\"y\""], "id": "[EMAIL_1]"}));
+    }
 }

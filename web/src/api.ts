@@ -39,7 +39,7 @@ export interface AuditEntry { id: number; at: string; who: string; action: strin
 export type Find = 'email' | 'phone' | 'card' | 'iban' | 'ip' | 'ssn' | 'secret'
 /** What someone may do. Which fields count depends on `kind`. */
 export interface Rule {
-  id: number | null; title: string; enabled: boolean; who: string[]; models: string[]
+  id: number | null; title: string; enabled: boolean; who: string[]; models: string[]; by_manager?: boolean
   kind: 'limit' | 'allow' | 'block' | 'guard' | 'cache' | 'keep'
   measure?: 'cost' | 'tokens' | 'requests' | 'parallel'; amount?: number; per?: 'minute' | 'hour' | 'day' | 'week' | 'month'
   each?: 'together' | 'team' | 'person' | 'project' | 'key'; then?: 'stop' | 'warn' | 'hide' | 'note'

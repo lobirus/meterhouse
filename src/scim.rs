@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{console::Owner, people, server::App};
+use crate::{console::Owner, people, server::App, settings};
 
 const SCHEMAS: &str = "urn:ietf:params:scim:schemas:core:2.0:";
 const MESSAGES: &str = "urn:ietf:params:scim:api:messages:2.0:";
@@ -158,7 +158,8 @@ async fn save(app: &App, owner: &Owner, id: &str, new: &Value) -> Reply {
         if people::find(&app.store.pool, &email).await?.is_some() {
             return Err(Problem(StatusCode::CONFLICT, format!("{email} already has an account")));
         }
-        sqlx::query("UPDATE users SET email = $1 WHERE id = $2").bind(email).bind(old.id).execute(&app.store.pool).await?;
+        sqlx::query("UPDATE users SET email = $1 WHERE id = $2").bind(&email).bind(old.id).execute(&app.store.pool).await?;
+        settings::rename_in_rules(app, &format!("person:{}", old.email), &format!("person:{email}")).await?;
     }
     // Some services send it as text.
     let active = new["active"].as_bool().or_else(|| new["active"].as_str()?.to_lowercase().parse().ok());

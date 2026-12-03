@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use rand::Rng;
 use sha2::{Digest, Sha256};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{PgExecutor, PgPool, postgres::PgPoolOptions};
 use tokio::{sync::mpsc, task::JoinHandle};
 
@@ -56,7 +56,7 @@ pub struct KeyRow {
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(default)]
 pub struct KeySettings {
     pub title: Option<String>,
@@ -194,25 +194,26 @@ impl Store {
         Ok(key)
     }
 
-    pub async fn change_key(&self, prefix: &str, scope: Scope, settings: &KeySettings) -> Result<()> {
+    pub async fn key_settings(&self, prefix: &str) -> Result<KeySettings> {
+        let sql = "SELECT k.title, p.name AS project, k.expires_at, k.manages FROM api_keys k LEFT JOIN projects p ON p.id = k.project_id
+                   WHERE k.prefix = $1 AND k.revoked_at IS NULL";
+        let found = sqlx::query_as(sql).bind(prefix).fetch_optional(&self.pool).await?;
+        found.with_context(|| format!("no active key starts with {prefix:?}"))
+    }
+
+    pub async fn change_key(&self, prefix: &str, settings: &KeySettings) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let project = project(&mut *tx, settings.project.as_deref()).await?;
-        let sql = "UPDATE api_keys k SET title = NULLIF(trim($4), ''), project_id = $5, expires_at = $6, manages = $7 FROM users u
-                   WHERE u.id = k.user_id AND k.prefix = $1 AND k.revoked_at IS NULL
-                     AND ($2 IS NULL OR k.user_id = $2) AND ($3 IS NULL OR u.team_id = $3)";
-        let done = sqlx::query(sql)
+        let sql = "UPDATE api_keys SET title = NULLIF(trim($2), ''), project_id = $3, expires_at = $4, manages = $5
+                   WHERE prefix = $1 AND revoked_at IS NULL";
+        sqlx::query(sql)
             .bind(prefix)
-            .bind(scope.user)
-            .bind(scope.team)
             .bind(&settings.title)
             .bind(project)
             .bind(settings.expires_at)
             .bind(settings.manages)
             .execute(&mut *tx)
             .await?;
-        if done.rows_affected() == 0 {
-            bail!("no active key starts with {prefix:?}");
-        }
         tx.commit().await?;
         Ok(())
     }
@@ -231,17 +232,9 @@ impl Store {
         .await
     }
 
-    pub async fn revoke_key(&self, prefix: &str, scope: Scope) -> Result<()> {
-        let sql = "UPDATE api_keys k SET revoked_at = now() FROM users u
-                   WHERE u.id = k.user_id AND k.prefix = $1 AND k.revoked_at IS NULL
-                     AND ($2 IS NULL OR k.user_id = $2) AND ($3 IS NULL OR u.team_id = $3)";
-        let done = sqlx::query(sql)
-            .bind(prefix)
-            .bind(scope.user)
-            .bind(scope.team)
-            .execute(&self.pool)
-            .await?;
-        if done.rows_affected() == 0 {
+    pub async fn revoke_key(&self, prefix: &str) -> Result<()> {
+        let sql = "UPDATE api_keys SET revoked_at = now() WHERE prefix = $1 AND revoked_at IS NULL";
+        if sqlx::query(sql).bind(prefix).execute(&self.pool).await?.rows_affected() == 0 {
             bail!("no active key starts with {prefix:?}");
         }
         Ok(())

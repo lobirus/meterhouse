@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{people::Me, server::App};
+use crate::{options::SECRETS, people::Me, server::App};
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Entry {
@@ -45,12 +45,14 @@ fn without_secrets(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, value) in fields.iter_mut() {
-                if ["key", "password", "current", "new", "token", "secret", "client_secret", "headers"].contains(&name.as_str()) {
+                if ["key", "current", "new", "token", "secret"].contains(&name.as_str()) || SECRETS.contains(&name.as_str()) {
                     *value = "(hidden)".into();
                 }
                 without_secrets(value);
             }
         }
+        // Whoever knows the address of a webhook can write there.
+        Value::String(text) if text.starts_with("http") => *value = text.split('/').take(3).collect::<Vec<_>>().join("/").into(),
         Value::Array(items) => items.iter_mut().for_each(without_secrets),
         _ => {}
     }
