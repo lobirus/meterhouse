@@ -2,7 +2,11 @@
 
 A self-hosted AI gateway. One address in front of OpenAI, Anthropic, OpenRouter, Together, Verda, Vercel and your own vLLM or SGLang servers, with a key for each person and an exact record of tokens and cost.
 
-Everything is open source under Apache 2.0. There is no paid edition. The web console is next: see [PLAN.md](PLAN.md).
+The web console shows cost, tokens, errors and speed by model, person, project or key. Every list can be filtered, rearranged, saved as a view and exported to Excel or CSV.
+
+![Cost by model in the Meterhouse console](docs/console.png)
+
+Everything is open source under Apache 2.0. There is no paid edition. What comes next is in [PLAN.md](PLAN.md).
 
 ## Install
 
@@ -24,15 +28,28 @@ Run the same command again to upgrade. Put options after `sh -s --`: `--listen 0
 
 ```sh
 git clone https://github.com/lobirus/meterhouse && cd meterhouse
+echo "METERHOUSE_SECRET=$(openssl rand -hex 24)" >> .env   # encrypts saved keys
 docker compose up -d
-docker compose exec meterhouse meterhouse key create name@example.com
+docker compose exec meterhouse meterhouse setup
 ```
 
-With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker compose --profile https up -d`. Put provider keys in `.env` and copy `install/meterhouse.toml` to `config/` for other settings.
+With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker compose --profile https up -d`. 
+## Set up
+
+**In the browser.** The installer ends with a link. Choose a password, connect your models and get your first key. `meterhouse setup` shows a new link until there is an administrator.
+
+**With commands**, for example from a script. On Ubuntu, use `sudo`.
+
+```sh
+echo "$PASSWORD" | meterhouse user add name@example.com --role admin --password-stdin
+echo "$OPENROUTER_API_KEY" | meterhouse provider set openrouter --key-stdin
+meterhouse route set fast openrouter/deepseek/deepseek-v4-flash
+meterhouse key create name@example.com --project website
+```
+
+**With files**, for example from Ansible: `meterhouse.toml` and `secrets.env`. They win over what is saved in the console, and changes apply within seconds. With Docker, use `config/meterhouse.toml` and `.env`.
 
 ## Connect
-
-Create a key for each person with `meterhouse key create name@example.com --project website` (on Ubuntu, with `sudo`).
 
 **OpenAI apps.** Set the base URL to `http://localhost:4100/v1` and the API key to the Meterhouse key.
 
@@ -51,24 +68,47 @@ Models are named `provider/model`. A name that only one provider has works on it
 
 ## Seat subscriptions
 
-Both are off until you enable them in `meterhouse.toml`. Read "Seat subscriptions" in [PLAN.md](PLAN.md) first.
+People can use subscriptions they already have. They sign in inside their own coding agent, with their own account. Meterhouse passes the sign-in on to that provider and never stores it. A Meterhouse key next to it says whose usage it is.
 
-**Claude.** Each person signs in to Claude Code with their own subscription and sets:
+An administrator turns subscriptions on under Providers. Read "Seat subscriptions" in [PLAN.md](PLAN.md) first.
+
+**Claude.** Sign in to Claude Code as usual and set:
 
 ```sh
 export ANTHROPIC_BASE_URL=http://localhost:4100
 export ANTHROPIC_CUSTOM_HEADERS="x-meterhouse-key: mh-..."
 ```
 
-**OpenCode Go.** Sign in once. It asks which browser and profile to open, or you can copy the link. Pick the team that has Go and approve:
+**OpenCode Go, in OpenCode.** Run `/connect`, sign in, and add this to `~/.config/opencode/opencode.jsonc`:
+
+```json
+{
+  "providers": {
+    "opencode-go": {
+      "settings": { "baseURL": "http://localhost:4100/opencode-go/v1" },
+      "headers": { "x-meterhouse-key": "mh-..." }
+    }
+  }
+}
+```
+
+**OpenCode Go, in malac:**
+
+```sh
+echo mh-... | malac provider add opencode-go --api-key-stdin \
+  --base-url http://localhost:4100/opencode-go/v1 --sign-in https://opencode.ai/console/auth
+malac provider login opencode-go
+```
+
+**Agents that cannot sign in themselves.** Meterhouse can keep a person's sign-in. Only that person's keys can use it, for models named `opencode-go/...`:
 
 ```sh
 meterhouse login opencode-go --email name@example.com
 ```
 
-That person's Meterhouse keys can then use models named `opencode-go/...`. `meterhouse logout opencode-go` ends it.
+Go only accepts coding agents that send a session ID, such as OpenCode, Claude Code, Codex and malac.
 
-Go only accepts coding agents that send a session ID, such as OpenCode, Claude Code and Codex.
+Every provider has an address like these, `/<provider>/v1`. It only uses that provider, so models need no prefix there.
 
 Seat usage is reported separately, at what it would have cost through the API.
 

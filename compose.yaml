@@ -1,7 +1,12 @@
 # The full stack in containers:   docker compose up -d
 # With a domain and HTTPS:        DOMAIN=ai.example.com docker compose --profile https up -d
 #
-# Optional: provider keys in .env (OPENROUTER_API_KEY=...), settings in config/meterhouse.toml.
+# Then get the link to set it up:  docker compose exec meterhouse meterhouse setup
+#
+# In .env, all optional:
+#   METERHOUSE_SECRET=...     encrypts saved keys and sign-ins. Make one with: openssl rand -hex 24
+#   OPENROUTER_API_KEY=...    provider keys
+# Settings can also be in config/meterhouse.toml.
 
 services:
   meterhouse:
@@ -14,6 +19,7 @@ services:
     env_file: [{ path: .env, required: false }]
     environment:
       DATABASE_URL: postgres://meterhouse:meterhouse@db/meterhouse
+      METERHOUSE_URL: ${METERHOUSE_URL:-${DOMAIN:+https://$DOMAIN}}
     volumes: ["./config:/config:ro"]
     # Lets settings reach model servers on this computer as http://host.docker.internal:PORT
     extra_hosts: ["host.docker.internal:host-gateway"]

@@ -20,7 +20,7 @@ for release in "$@"; do
     healthy() { run 'i=0; until [ "$(curl -s http://127.0.0.1:4100/healthz)" = ok ]; do i=$((i+1)); [ $i -lt 30 ]; sleep 1; done'; }
     booted
     docker cp -q "dist/$name.tar.gz" "$box:/root/m.tar.gz"
-    run "cd /root && tar xzf m.tar.gz && ./$name/install.sh >out 2>&1 || { cat out; exit 1; }; grep running out"
+    run "cd /root && tar xzf m.tar.gz && ./$name/install.sh >out 2>&1 || { cat out; exit 1; }; grep running out; grep -o 'http://.*/setup#' out"
 
     run 'printf "\n[providers.host]\ntemplate = \"generic\"\nbase_url = \"http://host.docker.internal:11434/v1\"\n" >>/etc/meterhouse/meterhouse.toml
          systemctl restart meterhouse'
