@@ -20,9 +20,13 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
 use crate::{
+    cache::Cache,
     catalog::ModelList,
     config::{Auth, Config, Files, Provider, Saved},
-    console, proxy, settings,
+    console, proxy,
+    routing::{Health, provider},
+    rules::Meters,
+    settings,
     store::{Caller, KEY_PREFIX, Record, Store},
 };
 
@@ -34,6 +38,9 @@ pub struct App {
     pub store: Store,
     pub records: mpsc::Sender<Record>,
     pub models: ModelList,
+    pub health: Health,
+    pub meters: Arc<Meters>,
+    pub cache: Cache,
     pub http: reqwest::Client,
     /// Failed console sign-ins by email.
     pub failures: Mutex<HashMap<String, (u32, Instant)>>,
@@ -51,6 +58,9 @@ impl App {
             store,
             records,
             models: ModelList::default(),
+            health: Health::default(),
+            meters: Arc::default(),
+            cache: Cache::default(),
             http: http_client()?,
             failures: Mutex::default(),
             sign_ins: Mutex::default(),
@@ -155,7 +165,7 @@ pub fn router(app: Arc<App>) -> Router {
         .nest("/{provider}", apis.merge(without_v1))
         .route("/healthz", get(health))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
-        .merge(console::router())
+        .merge(console::router(&app))
         .with_state(app)
 }
 
@@ -246,69 +256,6 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, (Sta
         Err(error) => {
             tracing::error!(%error, "cannot check a key");
             Err((StatusCode::SERVICE_UNAVAILABLE, "Meterhouse cannot reach its database".into()))
-        }
-    }
-}
-
-fn provider<'a>(config: &'a Config, name: &str) -> Result<&'a Provider, String> {
-    let provider = config.providers.get(name).ok_or_else(|| format!("there is no provider named {name:?}"))?;
-    match provider.problem() {
-        None => Ok(provider),
-        Some(problem) => Err(format!("provider {name} is not available: {problem}")),
-    }
-}
-
-/// The `(provider, model)` pairs to try, in order.
-pub fn resolve(
-    app: &App,
-    config: &Config,
-    only: Option<&str>,
-    model: &str,
-    has_claude_login: bool,
-) -> Result<Vec<(String, String)>, String> {
-    let providers = &config.providers;
-    let usable = |name: &str| provider(config, name).map(|_| ());
-    if let Some(name) = only {
-        usable(name)?;
-        let model = model.strip_prefix(name).and_then(|m| m.strip_prefix('/')).unwrap_or(model);
-        return Ok(vec![(name.into(), model.into())]);
-    }
-    if let Some(targets) = config.routes.get(model) {
-        let all: Vec<(String, String)> =
-            targets.iter().filter_map(|t| t.split_once('/')).map(|(p, m)| (p.into(), m.into())).collect();
-        let ready: Vec<_> = all.iter().filter(|(p, _)| usable(p).is_ok()).cloned().collect();
-        return match ready.is_empty() {
-            true => Err(usable(&all[0].0).unwrap_err()),
-            false => Ok(ready),
-        };
-    }
-    if let Some((name, rest)) = model.split_once('/').filter(|(p, _)| providers.contains_key(*p)) {
-        usable(name)?;
-        return Ok(vec![(name.into(), rest.into())]);
-    }
-
-    // A bare model name: whoever lists it, or else whoever its prefix belongs to.
-    let ready: HashMap<&String, _> = providers
-        .iter()
-        .filter(|(_, p)| p.problem().is_none() && (p.auth == Auth::ClaudeLogin) <= has_claude_login)
-        .collect();
-    let by_prefix = |p: &Provider| p.model_prefixes.iter().any(|x| model.starts_with(x.as_str()));
-    if let Some((name, _)) = ready.iter().find(|(_, p)| p.auth == Auth::ClaudeLogin && by_prefix(p)) {
-        return Ok(vec![(name.to_string(), model.into())]);
-    }
-    let mut found: Vec<&String> =
-        ready.iter().filter(|(name, p)| app.models.has(name, p, model)).map(|(name, _)| *name).collect();
-    if found.is_empty() {
-        found = ready.iter().filter(|(_, p)| by_prefix(p)).map(|(name, _)| *name).collect();
-    }
-    found.sort();
-    match found.as_slice() {
-        [] => Err(format!("no available provider has a model named {model:?}")),
-        [name] => Ok(vec![(name.to_string(), model.into())]),
-        // Picking one silently could cost more than the caller expects.
-        many => {
-            let options: Vec<String> = many.iter().map(|name| format!("{name}/{model}")).collect();
-            Err(format!("several providers have {model:?}. Use one of: {}", options.join(", ")))
         }
     }
 }

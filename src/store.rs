@@ -3,13 +3,19 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
+use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::{sync::mpsc, task::JoinHandle};
 
-use crate::{config::Billing, people, seal::Seal, usage::Usage};
+use crate::{
+    config::Billing,
+    people::{self, Scope},
+    seal::Seal,
+    usage::Usage,
+};
 
 pub const KEY_PREFIX: &str = "mh-";
 
@@ -23,7 +29,13 @@ pub struct Store {
 pub struct Caller {
     pub key_id: i64,
     pub user_id: i64,
+    pub team_id: Option<i64>,
     pub project_id: Option<i64>,
+    /// The first characters of the key.
+    pub key: String,
+    pub email: String,
+    pub team: Option<String>,
+    pub project: Option<String>,
 }
 
 #[derive(sqlx::FromRow, serde::Serialize)]
@@ -60,8 +72,20 @@ pub struct Record {
     pub attempts: i16,
     pub usage: Usage,
     pub cost_nanousd: Option<i64>,
+    /// The answer was given before and came from memory.
+    pub cached: bool,
+    /// For rules that keep the text.
+    pub kept: Option<Kept>,
     pub first_byte_ms: Option<i32>,
     pub duration_ms: i32,
+}
+
+/// What went to the provider and what came back.
+#[derive(Debug, Clone)]
+pub struct Kept {
+    pub request: Bytes,
+    pub answer: Bytes,
+    pub days: i32,
 }
 
 pub fn hash(key: &str) -> Vec<u8> {
@@ -92,7 +116,9 @@ impl Store {
 
     pub async fn caller(&self, key: &str) -> sqlx::Result<Option<Caller>> {
         sqlx::query_as(
-            "SELECT k.id AS key_id, k.user_id, k.project_id FROM api_keys k JOIN users u ON u.id = k.user_id
+            "SELECT k.id AS key_id, k.user_id, u.team_id, k.project_id, k.prefix AS key, u.email, t.name AS team, p.name AS project
+             FROM api_keys k JOIN users u ON u.id = k.user_id
+             LEFT JOIN teams t ON t.id = u.team_id LEFT JOIN projects p ON p.id = k.project_id
              WHERE k.hash = $1 AND k.revoked_at IS NULL AND u.disabled_at IS NULL",
         )
         .bind(hash(key))
@@ -142,26 +168,28 @@ impl Store {
         Ok(key)
     }
 
-    /// Everyone's keys, or one person's.
-    pub async fn keys(&self, user: Option<i64>) -> sqlx::Result<Vec<KeyRow>> {
+    /// The keys someone may see.
+    pub async fn keys(&self, scope: Scope) -> sqlx::Result<Vec<KeyRow>> {
         sqlx::query_as(
             "SELECT k.prefix, u.email, p.name AS project, k.created_at, k.revoked_at,
                 (SELECT max(r.started_at) FROM requests r WHERE r.user_id = k.user_id AND r.key_id = k.id) AS last_used_at
              FROM api_keys k JOIN users u ON u.id = k.user_id LEFT JOIN projects p ON p.id = k.project_id
-             WHERE $1 IS NULL OR k.user_id = $1 ORDER BY k.id",
+             WHERE ($1 IS NULL OR k.user_id = $1) AND ($2 IS NULL OR u.team_id = $2) ORDER BY k.id",
         )
-        .bind(user)
+        .bind(scope.user)
+        .bind(scope.team)
         .fetch_all(&self.pool)
         .await
     }
 
-    /// With a user, only that person's key can be revoked.
-    pub async fn revoke_key(&self, prefix: &str, user: Option<i64>) -> Result<()> {
-        let sql = "UPDATE api_keys SET revoked_at = now()
-                   WHERE prefix = $1 AND revoked_at IS NULL AND ($2 IS NULL OR user_id = $2)";
+    pub async fn revoke_key(&self, prefix: &str, scope: Scope) -> Result<()> {
+        let sql = "UPDATE api_keys k SET revoked_at = now() FROM users u
+                   WHERE u.id = k.user_id AND k.prefix = $1 AND k.revoked_at IS NULL
+                     AND ($2 IS NULL OR k.user_id = $2) AND ($3 IS NULL OR u.team_id = $3)";
         let done = sqlx::query(sql)
             .bind(prefix)
-            .bind(user)
+            .bind(scope.user)
+            .bind(scope.team)
             .execute(&self.pool)
             .await?;
         if done.rows_affected() == 0 {
@@ -172,11 +200,12 @@ impl Store {
 
     async fn insert(&self, r: &Record) -> sqlx::Result<()> {
         let known = r.usage.input.is_some();
-        sqlx::query(
+        let mut tx = self.pool.begin().await?;
+        let id: i64 = sqlx::query_scalar(
             "INSERT INTO requests (started_at, key_id, user_id, project_id, tags, api, requested_model, provider,
                 model, billing, streamed, status, outcome, error, attempts, input_tokens, cache_read_tokens,
-                cache_write_tokens, output_tokens, cost_nanousd, first_byte_ms, duration_ms)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+                cache_write_tokens, output_tokens, cost_nanousd, first_byte_ms, duration_ms, team_id, cached)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id",
         )
         .bind(r.started_at)
         .bind(r.caller.key_id)
@@ -207,9 +236,16 @@ impl Store {
         .bind(r.cost_nanousd)
         .bind(r.first_byte_ms)
         .bind(r.duration_ms)
-        .execute(&self.pool)
+        .bind(r.caller.team_id)
+        .bind(r.cached)
+        .fetch_one(&mut *tx)
         .await?;
-        Ok(())
+        if let Some(kept) = &r.kept {
+            let close = |text: &Bytes| self.seal.close(&String::from_utf8_lossy(text));
+            let sql = "INSERT INTO texts (request_id, request, answer, delete_at) VALUES ($1, $2, $3, now() + make_interval(days => $4))";
+            sqlx::query(sql).bind(id).bind(close(&kept.request)).bind(close(&kept.answer)).bind(kept.days).execute(&mut *tx).await?;
+        }
+        tx.commit().await
     }
 
     /// Writes records in the background so requests never wait for them. A database outage

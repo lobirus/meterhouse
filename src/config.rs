@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail};
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 
+use crate::{routing::Route, rules::Rule};
+
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
 
 /// Definitions that only make sense once a `base_url` is given.
@@ -22,17 +24,20 @@ pub struct Config {
     /// The address people use, when it differs from `listen`.
     pub public_url: String,
     pub providers: BTreeMap<String, Provider>,
-    /// A model name people can ask for, and the `provider/model` targets to try in order.
-    pub routes: BTreeMap<String, Vec<String>>,
+    pub routes: BTreeMap<String, Route>,
     /// Routes set in meterhouse.toml, so the console cannot change them.
     pub file_routes: BTreeSet<String>,
+    pub rules: Vec<Rule>,
+    /// Where days, weeks and months start.
+    pub time_zone: String,
 }
 
 /// Settings made in the console or on the command line.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Saved {
     pub providers: BTreeMap<String, SavedProvider>,
-    pub routes: BTreeMap<String, Vec<String>>,
+    pub routes: BTreeMap<String, Route>,
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -50,7 +55,15 @@ struct File {
     #[serde(default)]
     providers: BTreeMap<String, toml::Table>,
     #[serde(default)]
-    routes: BTreeMap<String, Vec<String>>,
+    routes: BTreeMap<String, Route>,
+    #[serde(default)]
+    rules: Vec<Rule>,
+    #[serde(default = "utc")]
+    time_zone: String,
+}
+
+fn utc() -> String {
+    "UTC".into()
 }
 
 fn default_listen() -> String {
@@ -63,6 +76,8 @@ pub enum Auth {
     None,
     Bearer,
     XApiKey,
+    /// The `api-key` header, as Azure wants it.
+    ApiKey,
     /// The person's own account: their coding agent's sign-in, or else the one from `meterhouse login`.
     SignIn,
     /// The person's own Claude login, sent by Claude Code. Forwarded, never stored.
@@ -185,7 +200,7 @@ pub struct Provider {
     #[serde(default)]
     pub reasoning_effort: bool,
 
-    /// From `key_env`, or else the key saved in the console.
+    /// From `key_env`, or else the key saved in the console. Several keys have spaces or lines between them.
     #[serde(skip)]
     pub key: Option<String>,
     /// Set in meterhouse.toml, so the console cannot change it.
@@ -203,8 +218,8 @@ impl Provider {
             return Some("off".into());
         }
         match (self.auth, &self.key, &self.key_env) {
-            (Auth::Bearer | Auth::XApiKey, None, Some(env)) => Some(format!("needs {env}")),
-            (Auth::Bearer | Auth::XApiKey, None, None) => Some("needs key_env".into()),
+            (Auth::Bearer | Auth::XApiKey | Auth::ApiKey, None, Some(env)) => Some(format!("needs {env}")),
+            (Auth::Bearer | Auth::XApiKey | Auth::ApiKey, None, None) => Some("needs key_env".into()),
             (Auth::SignIn, ..) if self.sign_in_url.is_none() => Some("needs sign_in_url".into()),
             _ => None,
         }
@@ -335,7 +350,7 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
         p.in_file = file.providers.contains_key(&name);
         providers.insert(name, p);
     }
-    for (route, targets) in &file.routes {
+    for (route, Route { targets, .. }) in &file.routes {
         if targets.is_empty() {
             bail!("route {route:?} has no targets");
         }
@@ -349,15 +364,20 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
     let file_routes = file.routes.keys().cloned().collect();
     // A saved route can outlive its provider, and must not stop the program from starting.
     let mut routes = saved.routes.clone();
-    for targets in routes.values_mut() {
-        targets.retain(|t| t.split_once('/').is_some_and(|(p, _)| providers.contains_key(p)));
+    for route in routes.values_mut() {
+        route.targets.retain(|t| t.split_once('/').is_some_and(|(p, _)| providers.contains_key(p)));
     }
-    routes.retain(|_, targets| !targets.is_empty());
+    routes.retain(|_, route| !route.targets.is_empty());
     routes.extend(file.routes);
+    for rule in &file.rules {
+        rule.check().with_context(|| format!("rule {:?}", rule.title))?;
+    }
+    let rules = file.rules.into_iter().chain(saved.rules.iter().cloned()).collect();
+    let time_zone = secrets.get("METERHOUSE_TIME_ZONE").unwrap_or(file.time_zone);
     let listen = secrets.get("METERHOUSE_LISTEN").unwrap_or(file.listen);
     let public_url = secrets.get("METERHOUSE_URL").or(file.public_url);
     let public_url = public_url.unwrap_or_else(|| format!("http://{}", listen.replace("0.0.0.0", "localhost")));
-    Ok(Config { listen, public_url: public_url.trim_end_matches('/').into(), providers, routes, file_routes })
+    Ok(Config { listen, public_url: public_url.trim_end_matches('/').into(), providers, routes, file_routes, rules, time_zone })
 }
 
 pub fn is_built_in(name: &str) -> bool {
@@ -402,10 +422,12 @@ mod tests {
     #[test]
     fn the_file_wins_over_the_console() {
         let provider = |text: &str, key: &str| SavedProvider { settings: toml::from_str(text).unwrap(), key: Some(key.into()) };
+        let route = |target: &str| Route { targets: vec![target.into()], ..Route::default() };
         let gpu = "template = \"vllm\"\nbase_url = \"http://saved/v1\"\ntitle = \"GPU\"";
         let saved = Saved {
             providers: [("gpu".into(), provider(gpu, "a")), ("openai".into(), provider("", "b"))].into(),
-            routes: [("fast".into(), vec!["gpu/m".into()]), ("gone".into(), vec!["removed/m".into()])].into(),
+            routes: [("fast".into(), route("gpu/m")), ("gone".into(), route("removed/m"))].into(),
+            ..Saved::default()
         };
         let file = "[providers.gpu]\nbase_url = \"http://file/v1\"\n[providers.openai]\nkey_env = \"MH_TEST_KEY\"";
         let c = parse(file, &secrets(&[("MH_TEST_KEY", "k")]), &saved).unwrap();

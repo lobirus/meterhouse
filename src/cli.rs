@@ -11,8 +11,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
     browser,
-    people::{self, Role},
+    people::{self, Role, Scope},
     report::{self, Filter, UsageRow},
+    routing::{self, Pick},
     server, settings, sign_in,
     store::Store,
 };
@@ -68,6 +69,9 @@ pub enum User {
         email: String,
         #[arg(long, value_enum)]
         role: Option<Role>,
+        /// The team is created if needed
+        #[arg(long)]
+        team: Option<String>,
         /// Set the password from standard input instead
         #[arg(long)]
         password_stdin: bool,
@@ -124,7 +128,19 @@ pub struct ProviderSet {
 pub enum Route {
     List,
     /// Try these provider/model targets in order when someone asks for this name
-    Set { name: String, #[arg(required = true)] targets: Vec<String> },
+    Set {
+        name: String,
+        #[arg(required = true)]
+        targets: Vec<String>,
+        #[arg(long, value_enum, default_value = "order")]
+        pick: Pick,
+        /// With --pick balance, how much each target gets, such as 3,1
+        #[arg(long, value_delimiter = ',')]
+        weights: Vec<u32>,
+        /// Try the next target after this many seconds without an answer
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
     Remove { name: String },
 }
 
@@ -139,6 +155,7 @@ pub struct Login {
 #[derive(Clone, Copy, ValueEnum)]
 pub enum By {
     User,
+    Team,
     Project,
     Tag,
     Model,
@@ -167,12 +184,15 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
             }
             println!("{}{}", config.public_url, people::invite(db, None).await?);
         }
-        Command::User(User::Add { email, role, password_stdin }) => {
+        Command::User(User::Add { email, role, team, password_stdin }) => {
             // Read first, so a mistake does not leave a half-made person behind.
             let password = password_stdin.then(read_secret).transpose()?;
             let id = people::add(db, &email).await?;
             if let Some(role) = role {
                 people::set_role(db, id, role).await?;
+            }
+            if let Some(team) = team {
+                people::set_team(db, id, &team).await?;
             }
             match password {
                 Some(password) => people::set_password(db, id, &password).await?,
@@ -180,14 +200,15 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
             }
         }
         Command::User(User::List) => {
-            for p in people::list(db).await? {
+            for p in people::list(db, Scope::default()).await? {
                 let state = match (p.disabled_at, p.joined) {
                     (Some(_), _) => "disabled",
                     (None, true) => "active",
                     (None, false) => "no password yet",
                 };
-                let role = if p.role == Role::Admin { "admin" } else { "user" };
-                println!("{:<36} {role:<6} {:>3} keys  {state}", p.email, p.keys);
+                let role = p.role.to_possible_value().expect("every role has a name").get_name().to_owned();
+                let team = p.team.unwrap_or_else(|| "-".into());
+                println!("{:<36} {role:<8} {team:<20} {:>3} keys  {state}", p.email, p.keys);
             }
         }
         Command::User(User::Disable { email }) => {
@@ -201,7 +222,7 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
             eprintln!("Save this key now. It cannot be shown again.");
         }
         Command::Key(Key::List) => {
-            for k in store.keys(None).await? {
+            for k in store.keys(Scope::default()).await? {
                 let state = match k.revoked_at {
                     Some(at) => format!("revoked {}", at.format("%Y-%m-%d")),
                     None => "active".into(),
@@ -212,7 +233,7 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
             }
         }
         Command::Key(Key::Revoke { prefix }) => {
-            store.revoke_key(&prefix, None).await?;
+            store.revoke_key(&prefix, Scope::default()).await?;
             println!("Revoked {prefix}");
         }
         Command::Provider(Provider::List) => {
@@ -232,12 +253,14 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
         }
         Command::Provider(Provider::Remove { name }) => settings::remove_provider(&store, &name).await?,
         Command::Route(Route::List) => {
-            for (name, targets) in &config.routes {
-                println!("{name:<16} {}", targets.join(", "));
+            for (name, route) in &config.routes {
+                println!("{name:<16} {}", route.targets.join(", "));
             }
         }
-        Command::Route(Route::Set { name, targets }) => settings::set_route(&store, path, &name, &targets).await?,
-        Command::Route(Route::Remove { name }) => settings::set_route(&store, path, &name, &[]).await?,
+        Command::Route(Route::Set { name, targets, pick, weights, timeout }) => {
+            settings::set_route(&store, path, &name, &routing::Route { targets, pick, weights, timeout }).await?
+        }
+        Command::Route(Route::Remove { name }) => settings::set_route(&store, path, &name, &routing::Route::default()).await?,
         Command::Login(login) => {
             let provider = config.providers.get(&login.provider).context("no provider has that name")?;
             let account = sign_in::Account::new(&login.provider, provider)?;
@@ -262,7 +285,7 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
         }
         Command::Usage { by, days, json } => {
             let by = by.to_possible_value().expect("every grouping has a name").get_name().to_owned();
-            let rows = report::usage(db, &by, &Filter::since(Utc::now() - TimeDelta::days(days.into())), None).await?;
+            let rows = report::usage(db, &by, &Filter::since(Utc::now() - TimeDelta::days(days.into())), Scope::default()).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
                 return Ok(());

@@ -1,4 +1,4 @@
-//! Providers and routes changed in the console or on the command line.
+//! Providers, routes and rules changed in the console or on the command line.
 
 use std::path::Path;
 
@@ -7,6 +7,8 @@ use sqlx::types::Json;
 
 use crate::{
     config::{Config, Files, Saved, SavedProvider},
+    routing::Route,
+    rules::Rule,
     store::Store,
 };
 
@@ -24,9 +26,12 @@ pub async fn load(store: &Store) -> Result<Saved> {
         let key = key.and_then(|k| open(&name, k));
         (name, SavedProvider { settings: settings.0, key })
     });
-    let routes: Vec<(String, Vec<String>)> =
-        sqlx::query_as("SELECT name, targets FROM saved_routes").fetch_all(&store.pool).await?;
-    Ok(Saved { providers: providers.collect(), routes: routes.into_iter().collect() })
+    let routes: Vec<(String, Json<Route>)> =
+        sqlx::query_as("SELECT name, value FROM saved_routes").fetch_all(&store.pool).await?;
+    let routes = routes.into_iter().map(|(name, route)| (name, route.0));
+    let rules: Vec<(i64, Json<Rule>)> = sqlx::query_as("SELECT id, value FROM rules ORDER BY id").fetch_all(&store.pool).await?;
+    let rules = rules.into_iter().map(|(id, rule)| Rule { id: Some(id), ..rule.0 });
+    Ok(Saved { providers: providers.collect(), routes: routes.collect(), rules: rules.collect() })
 }
 
 pub async fn config(store: &Store, path: &Path) -> Result<Config> {
@@ -85,26 +90,45 @@ pub async fn remove_provider(store: &Store, name: &str) -> Result<()> {
 }
 
 /// Sets a model name people can ask for. Without targets, it is removed.
-pub async fn set_route(store: &Store, path: &Path, name: &str, targets: &[String]) -> Result<()> {
+pub async fn set_route(store: &Store, path: &Path, name: &str, route: &Route) -> Result<()> {
     let name = name.trim();
     let config = config(store, path).await?;
     if config.file_routes.contains(name) {
         bail!("{name} is set in {}. Change it there", path.display());
     }
-    if targets.is_empty() {
+    if route.targets.is_empty() {
         sqlx::query("DELETE FROM saved_routes WHERE name = $1").bind(name).execute(&store.pool).await?;
         return Ok(());
     }
     if name.is_empty() {
         bail!("the name is missing");
     }
-    for target in targets {
+    for target in &route.targets {
         if !target.split_once('/').is_some_and(|(p, m)| config.providers.contains_key(p) && !m.is_empty()) {
             bail!("{target:?} must be provider/model, with a provider that exists");
         }
     }
-    let sql = "INSERT INTO saved_routes (name, targets) VALUES ($1, $2)
-               ON CONFLICT (name) DO UPDATE SET targets = excluded.targets";
-    sqlx::query(sql).bind(name).bind(targets).execute(&store.pool).await?;
+    let sql = "INSERT INTO saved_routes (name, value) VALUES ($1, $2)
+               ON CONFLICT (name) DO UPDATE SET value = excluded.value";
+    sqlx::query(sql).bind(name).bind(Json(route)).execute(&store.pool).await?;
+    Ok(())
+}
+
+/// Adds a rule, or changes the one with this number.
+pub async fn set_rule(store: &Store, id: Option<i64>, rule: &Rule) -> Result<()> {
+    rule.check()?;
+    let sql = match id {
+        None => "INSERT INTO rules (value) VALUES ($1)",
+        Some(_) => "UPDATE rules SET value = $1 WHERE id = $2",
+    };
+    let done = sqlx::query(sql).bind(Json(rule)).bind(id).execute(&store.pool).await?;
+    match done.rows_affected() {
+        0 => bail!("that rule was removed"),
+        _ => Ok(()),
+    }
+}
+
+pub async fn remove_rule(store: &Store, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM rules WHERE id = $1").bind(id).execute(&store.pool).await?;
     Ok(())
 }

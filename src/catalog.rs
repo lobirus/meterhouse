@@ -93,13 +93,19 @@ impl ModelList {
     }
 }
 
+/// Several keys have spaces or lines between them.
+fn first(keys: &str) -> &str {
+    keys.split_whitespace().next().unwrap_or_default()
+}
+
 async fn fetch(provider: &Provider, catalog: &Catalog, http: &reqwest::Client) -> Result<Models> {
     let mut request = http.get(provider.url(&catalog.url)).timeout(Duration::from_secs(30));
     // The key goes to the provider's own address only, never to someone else's price list.
     if let (Some(key), false) = (&provider.key, catalog.url.starts_with("http")) {
         request = match provider.auth {
-            Auth::XApiKey => request.header("x-api-key", key),
-            _ => request.bearer_auth(key),
+            Auth::XApiKey => request.header("x-api-key", first(key)),
+            Auth::ApiKey => request.header("api-key", first(key)),
+            _ => request.bearer_auth(first(key)),
         };
     }
     let body: Value = request.send().await?.error_for_status()?.json().await?;

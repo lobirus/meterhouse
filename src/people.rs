@@ -18,7 +18,18 @@ use crate::store::{hash, random_text};
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Role {
     Admin,
+    /// Sees everything and changes nothing.
+    Viewer,
+    /// Sees and limits their own team.
+    Manager,
     User,
+}
+
+/// Whose data someone may see. Nothing set means everyone's.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Scope {
+    pub user: Option<i64>,
+    pub team: Option<i64>,
 }
 
 /// Someone signed in to the console.
@@ -27,6 +38,68 @@ pub struct Me {
     pub id: i64,
     pub email: String,
     pub role: Role,
+    pub team_id: Option<i64>,
+    pub team: Option<String>,
+}
+
+impl Me {
+    pub fn scope(&self) -> Scope {
+        match (self.role, self.team_id) {
+            (Role::Admin | Role::Viewer, _) => Scope::default(),
+            (Role::Manager, Some(team)) => Scope { team: Some(team), user: None },
+            _ => Scope { user: Some(self.id), team: None },
+        }
+    }
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Team {
+    pub id: i64,
+    pub name: String,
+    pub people: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn teams(db: &PgPool, scope: Scope) -> sqlx::Result<Vec<Team>> {
+    let sql = "SELECT t.id, t.name, t.created_at, (SELECT count(*) FROM users u WHERE u.team_id = t.id) AS people FROM teams t
+               WHERE ($1 IS NULL OR t.id = (SELECT team_id FROM users WHERE id = $1)) AND ($2 IS NULL OR t.id = $2) ORDER BY t.name";
+    sqlx::query_as(sql).bind(scope.user).bind(scope.team).fetch_all(db).await
+}
+
+/// Puts someone in a team, which is created if needed. An empty name takes them out.
+pub async fn set_team(db: &PgPool, person: i64, team: &str) -> Result<()> {
+    let team = match team.trim() {
+        "" => None,
+        name => Some(add_team(db, name).await?),
+    };
+    changed(sqlx::query("UPDATE users SET team_id = $2 WHERE id = $1").bind(person).bind(team).execute(db).await?)
+}
+
+pub async fn add_team(db: &PgPool, name: &str) -> Result<i64> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("the team needs a name");
+    }
+    let sql = "INSERT INTO teams (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id";
+    Ok(sqlx::query_scalar(sql).bind(name).fetch_one(db).await?)
+}
+
+/// Returns the old name.
+pub async fn rename_team(db: &PgPool, id: i64, name: &str) -> Result<String> {
+    if name.trim().is_empty() {
+        bail!("the team needs a name");
+    }
+    let old: Option<String> = sqlx::query_scalar("SELECT name FROM teams WHERE id = $1").bind(id).fetch_optional(db).await?;
+    let taken = sqlx::query("UPDATE teams SET name = trim($2) WHERE id = $1").bind(id).bind(name).execute(db).await;
+    match taken {
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => bail!("another team has that name"),
+        result => result?,
+    };
+    old.context("no such team")
+}
+
+pub async fn remove_team(db: &PgPool, id: i64) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM teams WHERE id = $1").bind(id).execute(db).await.map(|_| ())
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -34,6 +107,7 @@ pub struct Person {
     pub id: i64,
     pub email: String,
     pub role: Role,
+    pub team: Option<String>,
     pub created_at: DateTime<Utc>,
     pub disabled_at: Option<DateTime<Utc>>,
     /// False until they have used their invitation.
@@ -52,12 +126,19 @@ pub async fn add(db: impl PgExecutor<'_>, email: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(sql).bind(email).fetch_one(db).await?)
 }
 
-pub async fn list(db: &PgPool) -> sqlx::Result<Vec<Person>> {
+pub async fn find(db: &PgPool, email: &str) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar("SELECT id FROM users WHERE email = lower(trim($1))").bind(email).fetch_optional(db).await
+}
+
+pub async fn list(db: &PgPool, scope: Scope) -> sqlx::Result<Vec<Person>> {
     sqlx::query_as(
-        "SELECT u.id, u.email, u.role, u.created_at, u.disabled_at, u.password_hash IS NOT NULL AS joined,
+        "SELECT u.id, u.email, u.role, t.name AS team, u.created_at, u.disabled_at, u.password_hash IS NOT NULL AS joined,
             (SELECT count(*) FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS keys
-         FROM users u ORDER BY u.email",
+         FROM users u LEFT JOIN teams t ON t.id = u.team_id
+         WHERE ($1 IS NULL OR u.id = $1) AND ($2 IS NULL OR u.team_id = $2) ORDER BY u.email",
     )
+    .bind(scope.user)
+    .bind(scope.team)
     .fetch_all(db)
     .await
 }
@@ -166,7 +247,8 @@ pub async fn start_session(db: &PgPool, user: i64) -> Result<String> {
 }
 
 pub async fn session(db: &PgPool, token: &str) -> sqlx::Result<Option<Me>> {
-    let sql = "SELECT u.id, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+    let sql = "SELECT u.id, u.email, u.role, u.team_id, t.name AS team
+               FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN teams t ON t.id = u.team_id
                WHERE s.hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL";
     sqlx::query_as(sql).bind(hash(token)).fetch_optional(db).await
 }

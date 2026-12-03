@@ -36,7 +36,7 @@ fn sse(body: &str) -> Response {
 async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let path = uri.path().to_string();
     let request: Value = serde_json::from_slice(&body).unwrap_or_default();
-    log.lock().unwrap().push(Seen { path: path.clone(), headers, body });
+    log.lock().unwrap().push(Seen { path: path.clone(), headers: headers.clone(), body });
     match path.as_str() {
         "/listed/models" => {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -54,6 +54,19 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
         }
         "/auth/oauth/revoke" => StatusCode::OK.into_response(),
         "/go/v1/usage" => axum::Json(json!({"usage": {"weekly": {"percent": 30}}})).into_response(),
+        // Says the last message again, a few letters at a time.
+        "/echo/chat" => {
+            let text = request["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+            if request["stream"] != true {
+                return axum::Json(json!({"choices": [{"message": {"content": text}, "finish_reason": "stop"}]})).into_response();
+            }
+            let piece = |t: &[u8]| json!({"choices": [{"index": 0, "delta": {"content": std::str::from_utf8(t).unwrap()}}]});
+            let pieces: String = text.as_bytes().chunks(3).map(|t| format!("data: {}\n\n", piece(t))).collect();
+            sse(&format!("{pieces}data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})))
+        }
+        // One of the two keys is used up.
+        "/keys/chat" if headers["authorization"] == "Bearer used-up" => StatusCode::TOO_MANY_REQUESTS.into_response(),
+        "/keys/chat" => axum::Json(json!({"choices": []})).into_response(),
         "/down/chat" => (StatusCode::SERVICE_UNAVAILABLE, "{}").into_response(),
         "/slow/chat" => {
             let first = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
@@ -120,6 +133,11 @@ fn meterhouse(config: &std::path::Path, args: &[&str]) -> Output {
 
 impl Gateway {
     async fn start(name: &str) -> Self {
+        Self::with(name, "").await
+    }
+
+    /// `more` goes into meterhouse.toml.
+    async fn with(name: &str, more: &str) -> Self {
         let server = std::env::var("METERHOUSE_TEST_DATABASE").expect("set METERHOUSE_TEST_DATABASE");
         let db = format!("mh_test_{name}");
         let mut admin = sqlx::PgConnection::connect(&format!("{server}/postgres")).await.unwrap();
@@ -146,13 +164,16 @@ impl Gateway {
             server_table("down", "down", ""),
             server_table("slow", "slow", ""),
             server_table("listed", "listed", ""),
+            server_table("echo", "echo", ""),
+            server_table("keys", "keys", "key_env = \"TWO_KEYS\""),
             format!("[providers.claude-seat]\nenabled = true\nbase_url = \"{up}/claude\"\n"),
             format!("[providers.anthropic]\nbase_url = \"{up}/claude\"\nkey_env = \"FAKE_KEY\"\n"),
             format!("[providers.opencode-go]\nenabled = true\nbase_url = \"{up}/go\"\nsign_in_url = \"{up}/auth\"\n"),
             "[providers.openai]\nenabled = false\n[providers.openrouter]\nenabled = false\n".into(),
+            more.into(),
         ];
         std::fs::write(&config, text.join("\n")).unwrap();
-        std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\nMETERHOUSE_SECRET=s\n")).unwrap();
+        std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\nTWO_KEYS=used-up good\nMETERHOUSE_SECRET=s\n")).unwrap();
 
         let process = program(&config)
             .arg("serve")
@@ -453,7 +474,8 @@ async fn the_console_sets_up_and_respects_roles() {
     let anna = join(&g, link["link"].as_str().unwrap(), "ignored@example.com").await;
     assert_eq!(anna.get("me").await["me"]["email"], "anna@example.com");
     for (method, path, body) in [
-        ("GET", "people", Value::Null),
+        ("GET", "audit", Value::Null),
+        ("POST", "rules", json!({"kind": "block", "models": ["*"]})),
         ("GET", "providers", Value::Null),
         ("PUT", "providers/gpu1", json!({"settings": {"enabled": false}})),
         ("PUT", "routes/coder", json!([])),
@@ -461,6 +483,7 @@ async fn the_console_sets_up_and_respects_roles() {
     ] {
         assert_eq!(anna.send(method, path, body).await.0, 403, "{path}");
     }
+    assert_eq!(anna.get("people").await.as_array().unwrap().len(), 1);
     let (_, boss_key) = admin.send("POST", "keys", json!({})).await;
     let body = json!({"model": "gpu1/m", "messages": []});
     g.post("/v1/chat/completions", body).bearer_auth(boss_key["key"].as_str().unwrap()).send().await.unwrap();
@@ -508,4 +531,103 @@ async fn the_console_sets_up_and_respects_roles() {
         assert_eq!(login("wrong password").await.unwrap().status(), 401);
     }
     assert_eq!(login("correct horse").await.unwrap().status(), 429, "guessing is stopped");
+}
+
+/// The text of an answer in OpenAI's protocol, streamed or not.
+fn words(body: &str) -> String {
+    let parts = body.lines().map(|l| l.strip_prefix("data: ").unwrap_or(l)).filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let text = |v: &Value| ["delta", "message"].iter().find_map(|f| v["choices"][0][f]["content"].as_str().map(String::from));
+    parts.filter_map(|v| text(&v)).collect()
+}
+
+#[tokio::test]
+async fn rules_limit_people_and_protect_data() {
+    let rules = r#"
+        time_zone = "Europe/Budapest"
+        [[rules]]
+        kind = "block"
+        models = ["unpriced/*"]
+        [[rules]]
+        kind = "limit"
+        title = "Trial"
+        who = ["project:web"]
+        models = ["priced/*"]
+        measure = "cost"
+        amount = 0.003
+        [[rules]]
+        kind = "limit"
+        models = ["listed/*"]
+        measure = "requests"
+        amount = 2
+        per = "day"
+        each = "person"
+        [[rules]]
+        kind = "guard"
+        models = ["echo/*"]
+        find = ["email", "secret"]
+        [[rules]]
+        kind = "guard"
+        models = ["echo/*"]
+        words = ["forbidden"]
+        then = "stop"
+        [[rules]]
+        kind = "guard"
+        models = ["echo/checked"]
+        words = ["shy"]
+        answers = true
+        [[rules]]
+        kind = "cache"
+        models = ["keys/*"]
+        minutes = 5
+        [[rules]]
+        kind = "keep"
+        models = ["echo/*"]
+        days = 3
+    "#;
+    // Tables in TOML come before lists of tables, so the time zone goes first.
+    let (zone, rules) = rules.trim_start().split_once('\n').unwrap();
+    let g = Gateway::with("rules", rules).await;
+    let text = std::fs::read_to_string(&g.config).unwrap();
+    std::fs::write(&g.config, format!("{zone}\n{text}")).unwrap();
+    let say = |model: &str, text: &str, stream: bool| {
+        let body = json!({"model": model, "stream": stream, "messages": [{"role": "user", "content": text}]});
+        g.post("/v1/chat/completions", body).bearer_auth(&g.key).send()
+    };
+
+    assert_eq!(g.chat("unpriced/m", false).await.status(), 403);
+    assert_eq!(g.chat("priced/m", false).await.status(), 200);
+    assert_eq!(g.chat("priced/m", true).await.text().await.unwrap().matches("hel").count(), 1);
+    let stopped = g.chat("priced/m", false).await;
+    assert_eq!((stopped.status().as_u16(), stopped.headers()["x-should-retry"].as_bytes()), (429, &b"false"[..]));
+    let message = stopped.text().await.unwrap();
+    assert!(message.contains("$0.003 per month (Trial)"), "{message}");
+    for expected in [200, 200, 429] {
+        assert_eq!(g.chat("listed/bare-name", false).await.status(), expected);
+    }
+    // A limit on one model leaves the others of a name.
+    assert_eq!(g.chat("safe", false).await.status(), 503);
+
+    // The provider never sees the address, and the person gets it back.
+    let secret = format!("sk-ant-api03-{}", "x".repeat(30));
+    for stream in [false, true] {
+        let question = format!("mail ana@example.com with {secret} [now]");
+        let reply = say("echo/m", &question, stream).await.unwrap().text().await.unwrap();
+        assert_eq!(words(&reply), question, "{reply}");
+        let seen = String::from_utf8(g.seen().last().unwrap().body.to_vec()).unwrap();
+        assert!(seen.contains("[EMAIL_1]") && seen.contains("[SECRET_1]") && !seen.contains("ana@") && !seen.contains(&secret));
+        assert_eq!(words(&say("echo/checked", "a shy word", stream).await.unwrap().text().await.unwrap()), "a [WORD_1] word".replace("[WORD_1]", "shy"));
+    }
+    let before = g.seen().len();
+    let r = say("echo/m", "this is Forbidden", false).await.unwrap();
+    assert_eq!((r.status().as_u16(), g.seen().len()), (400, before));
+
+    // The used-up key is skipped, and the second answer comes from memory.
+    for cached in [false, true, false] {
+        let r = if cached { say("keys/m", "same", false) } else { say("keys/m", &format!("{}", g.seen().len()), false) };
+        let r = r.await.unwrap();
+        assert_eq!(r.status(), 200);
+    }
+    let first = say("keys/m", "same", false).await.unwrap();
+    assert_eq!(first.headers()["x-meterhouse-cache"], "hit");
+    assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer good");
 }

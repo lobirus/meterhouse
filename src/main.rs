@@ -1,11 +1,16 @@
+mod audit;
 mod browser;
+mod cache;
 mod catalog;
 mod cli;
 mod config;
 mod console;
+mod guard;
 mod people;
 mod proxy;
 mod report;
+mod routing;
+mod rules;
 mod seal;
 mod server;
 mod settings;
@@ -58,7 +63,7 @@ async fn serve(files: Files, store: impl AsyncFnOnce() -> Result<Store>) -> Resu
     // Early requests wait for the model lists, but one unreachable provider cannot hold up the rest.
     let _ = tokio::time::timeout(Duration::from_secs(5), models_ready).await;
 
-    let server = axum::serve(listener, server::router(app)).with_graceful_shutdown(stop_signal());
+    let server = axum::serve(listener, server::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stop_signal());
     tokio::select! {
         result = server => result?,
         // Long answers get a moment to finish, then the program stops anyway.

@@ -5,6 +5,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
+use crate::people::Scope;
+
 /// Which requests to look at. A list matches any of its values, and an empty one matches everything.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -12,6 +14,7 @@ pub struct Filter {
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     user: Vec<String>,
+    team: Vec<String>,
     project: Vec<String>,
     provider: Vec<String>,
     model: Vec<String>,
@@ -89,6 +92,7 @@ pub struct RequestRow {
     pub id: i64,
     pub started_at: DateTime<Utc>,
     pub email: String,
+    pub team: Option<String>,
     pub project: Option<String>,
     pub key: String,
     pub tags: Vec<String>,
@@ -125,9 +129,10 @@ const METRICS: &str = "count(*) AS requests,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY r.first_byte_ms) AS first_byte_ms,
     max(r.started_at) AS last_used_at";
 
-const TABLES: &str = "FROM requests r JOIN users u ON u.id = r.user_id JOIN api_keys k ON k.id = r.key_id
-    LEFT JOIN projects p ON p.id = r.project_id";
+pub const TABLES: &str = "FROM requests r JOIN users u ON u.id = r.user_id JOIN api_keys k ON k.id = r.key_id
+    LEFT JOIN projects p ON p.id = r.project_id LEFT JOIN teams t ON t.id = r.team_id";
 
+const TEAM: &str = "coalesce(t.name, '(none)')";
 const PROJECT: &str = "coalesce(p.name, '(none)')";
 const ERROR: &str = "coalesce(r.error, '(none)')";
 const TARGET: &str = "r.provider || '/' || r.model";
@@ -138,6 +143,7 @@ fn grouping(by: &str) -> Result<(&'static str, String)> {
     let column = match by {
         "" => "''",
         "user" => "u.email",
+        "team" => TEAM,
         "project" => PROJECT,
         "model" => "r.model",
         "provider" => "r.provider",
@@ -147,7 +153,7 @@ fn grouping(by: &str) -> Result<(&'static str, String)> {
         "outcome" => "r.outcome",
         "error" => ERROR,
         // A request with several tags counts under each of them.
-        "tag" => return Ok(("t.tag", format!("CROSS JOIN LATERAL unnest({TAGS}) AS t(tag)"))),
+        "tag" => return Ok(("g.tag", format!("CROSS JOIN LATERAL unnest({TAGS}) AS g(tag)"))),
         _ => bail!("cannot group by {by:?}"),
     };
     Ok((column, String::new()))
@@ -158,11 +164,13 @@ impl Filter {
         Self { from: Some(from), ..Self::default() }
     }
 
-    /// With a user, only that person's requests count.
-    fn apply<'a>(&'a self, q: &mut QueryBuilder<'a, Postgres>, user: Option<i64>) {
+    fn apply<'a>(&'a self, q: &mut QueryBuilder<'a, Postgres>, scope: Scope) {
         q.push(" WHERE true");
-        if let Some(user) = user {
+        if let Some(user) = scope.user {
             q.push(" AND r.user_id = ").push_bind(user);
+        }
+        if let Some(team) = scope.team {
+            q.push(" AND r.team_id = ").push_bind(team);
         }
         if let Some(from) = self.from {
             q.push(" AND r.started_at >= ").push_bind(from);
@@ -172,6 +180,7 @@ impl Filter {
         }
         let lists = [
             ("u.email", &self.user),
+            (TEAM, &self.team),
             (PROJECT, &self.project),
             ("r.provider", &self.provider),
             ("r.model", &self.model),
@@ -189,7 +198,7 @@ impl Filter {
         }
         if let Some(text) = self.search.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             q.push(
-                " AND strpos(lower(concat_ws(' ', u.email, p.name, k.prefix, r.requested_model, r.provider, r.model,
+                " AND strpos(lower(concat_ws(' ', u.email, t.name, p.name, k.prefix, r.requested_model, r.provider, r.model,
                     r.error, array_to_string(r.tags, ' '))), lower(",
             );
             q.push_bind(text).push(")) > 0");
@@ -208,10 +217,10 @@ impl Filter {
 }
 
 /// Totals for each person, model and so on. With an empty `by`, one row with everything, or none.
-pub async fn usage(db: &PgPool, by: &str, filter: &Filter, user: Option<i64>) -> Result<Vec<UsageRow>> {
+pub async fn usage(db: &PgPool, by: &str, filter: &Filter, scope: Scope) -> Result<Vec<UsageRow>> {
     let (column, join) = grouping(by)?;
     let mut q = QueryBuilder::new(format!("SELECT {column} AS name, {METRICS} {TABLES} {join}"));
-    filter.apply(&mut q, user);
+    filter.apply(&mut q, scope);
     q.push(" GROUP BY 1 ORDER BY cost_nanousd DESC, requests DESC");
     Ok(q.build_query_as().fetch_all(db).await?)
 }
@@ -223,7 +232,7 @@ pub async fn trend(
     step: &str,
     zone: &str,
     filter: &Filter,
-    user: Option<i64>,
+    scope: Scope,
 ) -> Result<Vec<TrendRow>> {
     let (column, join) = grouping(by)?;
     if !["hour", "day", "week", "month"].contains(&step) {
@@ -233,18 +242,19 @@ pub async fn trend(
     // Browsers know some time zones under names that PostgreSQL does not.
     q.push("(SELECT coalesce((SELECT name FROM pg_timezone_names WHERE name = ").push_bind(zone).push("), 'UTC'))");
     q.push(format!("), 'YYYY-MM-DD\"T\"HH24:MI') AS at, {column} AS name, {METRICS} {TABLES} {join}"));
-    filter.apply(&mut q, user);
+    filter.apply(&mut q, scope);
     q.push(" GROUP BY 1, 2 ORDER BY 1, 2");
     Ok(q.build_query_as().fetch_all(db).await?)
 }
 
-pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, user: Option<i64>) -> Result<Vec<RequestRow>> {
+pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, scope: Scope) -> Result<Vec<RequestRow>> {
     let (column, order) = match page.sort.strip_prefix('-') {
         Some(column) => (column, "DESC"),
         None => (page.sort.as_str(), "ASC"),
     };
     let column = match column {
         "email" => "u.email",
+        "team" => "t.name",
         "project" => "p.name",
         "key" => "k.prefix",
         "started_at" | "tags" | "api" | "requested_model" | "provider" | "model" | "billing" | "streamed" | "status" | "outcome"
@@ -253,12 +263,12 @@ pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, user: Option<i6
         _ => bail!("cannot sort by {column:?}"),
     };
     let mut q = QueryBuilder::new(format!(
-        "SELECT r.id, r.started_at, u.email, p.name AS project, k.prefix AS key, r.tags, r.api, r.requested_model,
+        "SELECT r.id, r.started_at, u.email, t.name AS team, p.name AS project, k.prefix AS key, r.tags, r.api, r.requested_model,
             r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.input_tokens,
             r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.cost_nanousd, r.first_byte_ms, r.duration_ms
          {TABLES}"
     ));
-    filter.apply(&mut q, user);
+    filter.apply(&mut q, scope);
     q.push(format!(" ORDER BY {column} {order} NULLS LAST, r.id {order} LIMIT "));
     q.push_bind(page.limit.clamp(1, 10_000)).push(" OFFSET ").push_bind(page.offset.max(0));
     Ok(q.build_query_as().fetch_all(db).await?)

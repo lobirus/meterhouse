@@ -19,11 +19,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    audit,
     config::{self, Auth, Billing},
     people::{self, Me, Role},
     report::{self, Filter, Page},
+    routing::Route,
+    rules::{Each, Rule, What},
     server::App,
     settings, sign_in,
+    store::Caller,
 };
 
 static PAGES: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
@@ -70,27 +74,21 @@ impl FromRequestParts<Arc<App>> for Me {
     }
 }
 
-impl Me {
-    /// Whose data this person may see: everyone's, or their own.
-    fn scope(&self) -> Option<i64> {
-        (self.role != Role::Admin).then_some(self.id)
-    }
-}
-
-struct Admin(Me);
+/// Viewers may look at everything administrators see.
+struct Admin;
 
 impl FromRequestParts<Arc<App>> for Admin {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Problem> {
         match Me::from_request_parts(parts, app).await? {
-            me if me.role == Role::Admin => Ok(Self(me)),
+            me if me.role == Role::Admin || me.role == Role::Viewer && parts.method == Method::GET => Ok(Self),
             _ => Err(Problem(StatusCode::FORBIDDEN, "Only administrators can do this".into())),
         }
     }
 }
 
-pub fn router() -> Router<Arc<App>> {
+pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/me", get(me))
         .route("/api/accept", post(accept))
@@ -104,6 +102,12 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/models", get(models))
         .route("/api/keys", get(keys).post(create_key))
         .route("/api/keys/{prefix}", delete(revoke_key))
+        .route("/api/requests/{id}/text", get(request_text))
+        .route("/api/audit", get(audit_log))
+        .route("/api/rules", get(rules).post(add_rule))
+        .route("/api/rules/{id}", put(change_rule).delete(remove_rule))
+        .route("/api/teams", get(teams).post(add_team))
+        .route("/api/teams/{id}", put(rename_team).delete(remove_team))
         .route("/api/people", get(list_people).post(add_person))
         .route("/api/people/{id}", put(change_person))
         .route("/api/people/{id}/link", post(person_link))
@@ -114,6 +118,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/subscriptions", get(subscriptions))
         .route("/api/subscriptions/{name}", post(start_sign_in).delete(end_sign_in))
         .route("/api/subscriptions/{name}/limits", get(limits))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), audit::watch))
         .fallback(page)
 }
 
@@ -302,7 +307,17 @@ struct NewKey {
 }
 
 async fn create_key(State(app): State<Arc<App>>, me: Me, Json(body): Json<NewKey>) -> Reply {
-    let email = body.email.filter(|_| me.role == Role::Admin).unwrap_or(me.email);
+    let email = match body.email {
+        Some(email) if !email.eq_ignore_ascii_case(&me.email) => {
+            let person = people::find(&app.store.pool, &email).await?;
+            // Administrators can create a person together with their key.
+            if me.role != Role::Admin || person.is_some() {
+                may_manage(&app, &me, person.unwrap_or(0)).await?;
+            }
+            email
+        }
+        _ => me.email,
+    };
     let key = app.store.create_key(&email, body.project.as_deref()).await?;
     Ok(Json(json!({"key": key})))
 }
@@ -312,22 +327,48 @@ async fn revoke_key(State(app): State<Arc<App>>, me: Me, Path(prefix): Path<Stri
     DONE
 }
 
-async fn list_people(State(app): State<Arc<App>>, _: Admin) -> Reply {
-    Ok(Json(json!(people::list(&app.store.pool).await?)))
+async fn list_people(State(app): State<Arc<App>>, me: Me) -> Reply {
+    Ok(Json(json!(people::list(&app.store.pool, me.scope()).await?)))
+}
+
+/// Administrators manage everyone, and managers the users of their own team.
+async fn may_manage(app: &App, me: &Me, person: i64) -> Result<(), Problem> {
+    let theirs = match me.role {
+        Role::Admin => return Ok(()),
+        Role::Manager => people::list(&app.store.pool, me.scope()).await?.iter().any(|p| p.id == person && p.role == Role::User),
+        _ => false,
+    };
+    match theirs {
+        true => Ok(()),
+        false => Err(Problem(StatusCode::FORBIDDEN, "Only administrators can do this".into())),
+    }
 }
 
 #[derive(Deserialize)]
 struct NewPerson {
     email: String,
     role: Role,
+    #[serde(default)]
+    team: String,
 }
 
-async fn add_person(State(app): State<Arc<App>>, Admin(me): Admin, Json(body): Json<NewPerson>) -> Reply {
-    let id = people::add(&app.store.pool, &body.email).await?;
+async fn add_person(State(app): State<Arc<App>>, me: Me, Json(mut body): Json<NewPerson>) -> Reply {
+    let db = &app.store.pool;
+    if me.role != Role::Admin {
+        let Some(team) = me.team.filter(|_| me.role == Role::Manager) else {
+            return Err(Problem(StatusCode::FORBIDDEN, "Only administrators can do this".into()));
+        };
+        if people::find(db, &body.email).await?.is_some() {
+            return Err(anyhow!("{} already has an account. Ask an administrator to change their team", body.email).into());
+        }
+        (body.role, body.team) = (Role::User, team);
+    }
+    let id = people::add(db, &body.email).await?;
     if id == me.id {
         return Err(anyhow!("That is you").into());
     }
-    people::set_role(&app.store.pool, id, body.role).await?;
+    people::set_role(db, id, body.role).await?;
+    people::set_team(db, id, &body.team).await?;
     Ok(Json(json!({"link": people::invite(&app.store.pool, Some(id)).await?})))
 }
 
@@ -335,17 +376,26 @@ async fn add_person(State(app): State<Arc<App>>, Admin(me): Admin, Json(body): J
 struct PersonChange {
     role: Option<Role>,
     disabled: Option<bool>,
+    /// Empty for no team.
+    team: Option<String>,
 }
 
 async fn change_person(
     State(app): State<Arc<App>>,
-    Admin(me): Admin,
+    me: Me,
     Path(id): Path<i64>,
     Json(body): Json<PersonChange>,
 ) -> Reply {
+    may_manage(&app, &me, id).await?;
     // So there is always an administrator left.
-    if id == me.id {
+    if id == me.id && (body.role.is_some() || body.disabled.is_some()) {
         return Err(anyhow!("Ask another administrator to change your own account").into());
+    }
+    if me.role != Role::Admin && (body.role.is_some() || body.team.is_some()) {
+        return Err(Problem(StatusCode::FORBIDDEN, "Only administrators can do this".into()));
+    }
+    if let Some(team) = &body.team {
+        people::set_team(&app.store.pool, id, team).await?;
     }
     if let Some(role) = body.role {
         people::set_role(&app.store.pool, id, role).await?;
@@ -356,7 +406,8 @@ async fn change_person(
     DONE
 }
 
-async fn person_link(State(app): State<Arc<App>>, _: Admin, Path(id): Path<i64>) -> Reply {
+async fn person_link(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>) -> Reply {
+    may_manage(&app, &me, id).await?;
     Ok(Json(json!({"link": people::invite(&app.store.pool, Some(id)).await?})))
 }
 
@@ -422,8 +473,11 @@ async fn remove_provider(State(app): State<Arc<App>>, _: Admin, Path(name): Path
 
 async fn routes(State(app): State<Arc<App>>, _: Me) -> Reply {
     let config = app.config();
-    let rows = config.routes.iter().map(|(name, targets)| {
-        json!({"name": name, "targets": targets, "in_file": config.file_routes.contains(name)})
+    let rows = config.routes.iter().map(|(name, route)| {
+        let mut row = json!(route);
+        row["name"] = json!(name);
+        row["in_file"] = config.file_routes.contains(name).into();
+        row
     });
     Ok(Json(rows.collect()))
 }
@@ -432,10 +486,137 @@ async fn set_route(
     State(app): State<Arc<App>>,
     _: Admin,
     Path(name): Path<String>,
-    Json(targets): Json<Vec<String>>,
+    Json(route): Json<Route>,
 ) -> Reply {
-    settings::set_route(&app.store, &app.settings_path().await, &name, &targets).await?;
+    settings::set_route(&app.store, &app.settings_path().await, &name, &route).await?;
     app.reload().await?;
+    DONE
+}
+
+/// What was kept of a request, for the person it belongs to and for administrators.
+async fn request_text(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>) -> Reply {
+    let sql = "SELECT t.request, t.answer FROM texts t JOIN requests r ON r.id = t.request_id
+               WHERE r.id = $1 AND t.delete_at > now() AND ($2 OR r.user_id = $3)";
+    let kept: Option<(Vec<u8>, Vec<u8>)> =
+        sqlx::query_as(sql).bind(id).bind(me.role == Role::Admin).bind(me.id).fetch_optional(&app.store.pool).await?;
+    let Some((request, answer)) = kept else { return Ok(Json(Value::Null)) };
+    Ok(Json(json!({"request": app.store.seal.open(&request)?, "answer": app.store.seal.open(&answer)?})))
+}
+
+async fn audit_log(State(app): State<Arc<App>>, _: Admin, Query(f): Query<Filter>) -> Reply {
+    Ok(Json(json!(audit::list(&app.store.pool, f.from, f.to).await?)))
+}
+
+/// The rules someone may see, and how much of each limit is used.
+async fn rules(State(app): State<Arc<App>>, me: Me) -> Reply {
+    let config = app.config();
+    let everything = matches!(me.role, Role::Admin | Role::Viewer);
+    let team = match me.role {
+        Role::Manager => people::list(&app.store.pool, me.scope()).await?.into_iter().map(|p| p.email).collect(),
+        _ => vec![me.email.clone()],
+    };
+    let as_caller = Caller {
+        key_id: 0, user_id: me.id, team_id: me.team_id, project_id: None,
+        key: String::new(), email: me.email.clone(), team: me.team.clone(), project: None,
+    };
+    let people = |rule: &Rule| rule.who.iter().filter_map(|w| w.strip_prefix("person:")).any(|p| team.iter().any(|e| e == p));
+    let seen = config.rules.iter().filter(|r| everything || r.is_for(&as_caller) || people(r));
+    let rows = seen.map(async |rule| {
+        let mut used = rule.used(&app.store.pool, &config.time_zone, None).await?;
+        if let (What::Limit(limit), false) = (&rule.what, everything) {
+            used.retain(|u| match limit.each {
+                Each::Person => team.contains(&u.name),
+                Each::Team => me.team.as_ref() == Some(&u.name),
+                Each::Together => true,
+                Each::Project | Each::Key => false,
+            });
+        }
+        let mut row = json!(rule);
+        row["used"] = json!(used);
+        Ok::<_, sqlx::Error>(row)
+    });
+    Ok(Json(futures_util::future::try_join_all(rows).await?.into()))
+}
+
+/// Managers make limits for their own team, and administrators any rule.
+async fn may_rule(app: &App, me: &Me, rule: &Rule) -> Result<(), Problem> {
+    let theirs = match (me.role, &me.team) {
+        (Role::Admin, _) => return Ok(()),
+        (Role::Manager, Some(team)) => {
+            let people = people::list(&app.store.pool, me.scope()).await?;
+            let mine = |who: &String| match who.split_once(':') {
+                Some(("team", name)) => name == team,
+                Some(("person", email)) => people.iter().any(|p| p.email == email),
+                _ => false,
+            };
+            matches!(rule.what, What::Limit(_) | What::Allow | What::Block) && !rule.who.is_empty() && rule.who.iter().all(mine)
+        }
+        _ => false,
+    };
+    match theirs {
+        true => Ok(()),
+        false => Err(Problem(StatusCode::FORBIDDEN, "You can only make limits for your own team".into())),
+    }
+}
+
+async fn add_rule(State(app): State<Arc<App>>, me: Me, Json(rule): Json<Rule>) -> Reply {
+    may_rule(&app, &me, &rule).await?;
+    settings::set_rule(&app.store, None, &rule).await?;
+    app.reload().await?;
+    DONE
+}
+
+async fn saved_rule(app: &App, me: &Me, id: i64) -> Result<(), Problem> {
+    let config = app.config();
+    let rule = config.rules.iter().find(|r| r.id == Some(id)).ok_or_else(|| anyhow!("That rule was removed"))?;
+    may_rule(app, me, rule).await
+}
+
+async fn change_rule(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>, Json(rule): Json<Rule>) -> Reply {
+    saved_rule(&app, &me, id).await?;
+    may_rule(&app, &me, &rule).await?;
+    settings::set_rule(&app.store, Some(id), &rule).await?;
+    app.reload().await?;
+    DONE
+}
+
+async fn remove_rule(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>) -> Reply {
+    saved_rule(&app, &me, id).await?;
+    settings::remove_rule(&app.store, id).await?;
+    app.reload().await?;
+    DONE
+}
+
+async fn teams(State(app): State<Arc<App>>, me: Me) -> Reply {
+    Ok(Json(json!(people::teams(&app.store.pool, me.scope()).await?)))
+}
+
+#[derive(Deserialize)]
+struct TeamName {
+    name: String,
+}
+
+async fn add_team(State(app): State<Arc<App>>, _: Admin, Json(body): Json<TeamName>) -> Reply {
+    people::add_team(&app.store.pool, &body.name).await?;
+    DONE
+}
+
+async fn rename_team(State(app): State<Arc<App>>, _: Admin, Path(id): Path<i64>, Json(body): Json<TeamName>) -> Reply {
+    let renamed = people::rename_team(&app.store.pool, id, &body.name).await?;
+    // Rules name teams, so they follow.
+    for rule in app.config().rules.iter().filter(|r| r.who.contains(&format!("team:{renamed}"))) {
+        let mut rule = rule.clone();
+        rule.who.iter_mut().filter(|w| **w == format!("team:{renamed}")).for_each(|w| *w = format!("team:{}", body.name.trim()));
+        if let Some(id) = rule.id {
+            settings::set_rule(&app.store, Some(id), &rule).await?;
+        }
+    }
+    app.reload().await?;
+    DONE
+}
+
+async fn remove_team(State(app): State<Arc<App>>, _: Admin, Path(id): Path<i64>) -> Reply {
+    people::remove_team(&app.store.pool, id).await?;
     DONE
 }
 
