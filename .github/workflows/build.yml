@@ -18,8 +18,8 @@ jobs:
         ports: ["5499:5432"]
         options: --health-cmd pg_isready --health-interval 2s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with: { node-version: 24 }
       - run: npm ci && npm run build
         working-directory: web
@@ -39,11 +39,11 @@ jobs:
           - { target: linux, runner: ubuntu-latest }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with: { node-version: 24 }
       - run: install/build.sh ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "${{ matrix.target }}", path: "dist/*.tar.gz" }
 
   release:
@@ -51,8 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { path: dist, merge-multiple: true }
       # The notes are this version's part of the changelog.
       - run: |
@@ -76,7 +76,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions: { contents: read, packages: write }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           name=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}-${{ matrix.arch }}
@@ -89,7 +89,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read, packages: write }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           name=ghcr.io/$GITHUB_REPOSITORY version=${GITHUB_REF_NAME#v}
