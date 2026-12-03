@@ -2,7 +2,7 @@
 //!
 //! This is OAuth device sign-in (RFC 8628) as OpenCode Console runs it.
 
-use std::{io::IsTerminal, process::Stdio, time::Duration};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use axum::http::StatusCode;
@@ -85,11 +85,8 @@ pub async fn login(http: &reqwest::Client, db: &PgPool, base: &str, user: i64, p
     if link.origin() != site.origin() {
         bail!("the sign-in link leads to another site: {link}");
     }
-    println!("Approve the sign-in in your browser. The code is {}\n{link}", code.user_code);
-    if std::io::stdout().is_terminal() {
-        let open = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(open).arg(link.as_str()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-    }
+    // Opening a browser here could pick one that is signed in to another account.
+    println!("Open this link in the browser where you use this account, and approve code {}:\n{link}", code.user_code);
 
     let grant = json!({"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": code.device_code});
     let mut wait = Duration::from_secs(code.interval);

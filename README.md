@@ -60,13 +60,13 @@ export ANTHROPIC_BASE_URL=http://localhost:4100
 export ANTHROPIC_CUSTOM_HEADERS="x-meterhouse-key: mh-..."
 ```
 
-**OpenCode Go.** Sign in once. Your browser opens, and you approve and pick your workspace:
+**OpenCode Go.** Sign in once. Open the link it prints in the browser where you use OpenCode, pick the team that has Go, and approve:
 
 ```sh
 meterhouse login opencode-go --email name@example.com
 ```
 
-That person's Meterhouse keys can then use models named `opencode-go/...`. On a server, open the link it prints on any computer. `meterhouse logout opencode-go` ends it.
+That person's Meterhouse keys can then use models named `opencode-go/...`. `meterhouse logout opencode-go` ends it.
 
 Go only accepts coding agents that send a session ID, such as OpenCode, Claude Code and Codex.
 
