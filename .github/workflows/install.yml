@@ -1,0 +1,42 @@
+# Installs the published downloads the way the README says, also over the version before.
+name: install
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: |
+          set -eu
+          from=https://github.com/$GITHUB_REPOSITORY/releases
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 2 --json tagName -q '.[].tagName')
+          new=$(echo "$tags" | head -1) old=$(echo "$tags" | tail -1)
+          sudo=; [ "$(uname)" = Darwin ] || sudo=sudo
+          works() {
+            [ "$($sudo meterhouse --version)" = "meterhouse ${1#v}" ]
+            curl -fsS -H "authorization: Bearer $key" http://127.0.0.1:4100/v1/models >/dev/null
+          }
+
+          curl -fsSL "$from/latest/download/install.sh" | $sudo env METERHOUSE_DOWNLOADS="$from/download/$old" sh
+          key=$($sudo meterhouse key create test@example.com 2>/dev/null) || {
+            $sudo meterhouse user add test@example.com
+            key=$($sudo meterhouse key create test@example.com)
+          }
+          works "$old"
+          echo "== Upgrade to $new"
+          curl -fsSL "$from/latest/download/install.sh" | $sudo sh
+          works "$new"
+          echo "== Remove"
+          curl -fsSL "$from/latest/download/install.sh" | $sudo sh -s -- --uninstall
+          ! curl -fs http://127.0.0.1:4100/healthz
+          ! command -v meterhouse
+        env: { GH_TOKEN: "${{ github.token }}" }
