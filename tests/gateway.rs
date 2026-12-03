@@ -206,11 +206,8 @@ impl Gateway {
         std::fs::write(&config, text.join("\n")).unwrap();
         std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\nTWO_KEYS=used-up good\nMETERHOUSE_SECRET=s\n")).unwrap();
 
-        let process = program(&config)
-            .arg("serve")
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+        let serve = || program(&config).arg("serve").stdout(Stdio::null()).spawn().unwrap();
+        let mut process = serve();
         let url = format!("http://127.0.0.1:{port}");
         let http = reqwest::Client::new();
         for _ in 0..100 {
@@ -218,6 +215,10 @@ impl Gateway {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
+            // Something else can have taken the port for a moment.
+            if process.try_wait().unwrap().is_some() {
+                process = serve();
+            }
         }
         let out = meterhouse(&config, &["key", "create", "Anna@Example.com", "--project", "web"]);
         let key = String::from_utf8(out.stdout).unwrap().trim().to_string();
