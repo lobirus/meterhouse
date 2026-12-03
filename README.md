@@ -45,6 +45,8 @@ export ANTHROPIC_MODEL=gpu1/deepseek-ai/DeepSeek-V4-Flash
 export CLAUDE_CODE_ATTRIBUTION_HEADER=0   # lets on-prem servers reuse their prompt cache
 ```
 
+**malac:** `malac provider add meterhouse --base-url http://localhost:4100/v1 --api-key-stdin`
+
 Models are named `provider/model`. A name that only one provider has works on its own. Add `x-meterhouse-tags: a,b` to a request to tag it.
 
 ## Seat subscriptions
@@ -58,7 +60,16 @@ export ANTHROPIC_BASE_URL=http://localhost:4100
 export ANTHROPIC_CUSTOM_HEADERS="x-meterhouse-key: mh-..."
 ```
 
-**OpenCode Go.** Use models named `opencode-go/...` and send your own Go key in the `x-provider-key` header.
+**OpenCode Go.** Use models named `opencode-go/...` and send your own Go key in the `x-provider-key` header. If you are the only person using this Meterhouse, put the key in `secrets.env` as `OPENCODE_API_KEY` instead, and add this to `meterhouse.toml`:
+
+```toml
+[providers.opencode-go]
+enabled = true
+auth = "bearer"
+key_env = "OPENCODE_API_KEY"
+```
+
+Go only accepts coding agents that send a session ID, such as OpenCode, Claude Code and Codex.
 
 Seat usage is reported separately, at what it would have cost through the API.
 
