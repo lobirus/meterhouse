@@ -1,0 +1,11 @@
+title = "Baseten"
+base_url = "https://inference.baseten.co/v1"
+auth = "bearer"
+key_env = "BASETEN_API_KEY"
+models_dev = "baseten"
+
+[endpoints]
+chat = "/chat/completions"
+
+[catalog]
+url = "/models"

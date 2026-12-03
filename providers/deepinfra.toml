@@ -1,0 +1,13 @@
+title = "DeepInfra"
+base_url = "https://api.deepinfra.com/v1/openai"
+auth = "bearer"
+key_env = "DEEPINFRA_API_KEY"
+models_dev = "deepinfra"
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+messages = "https://api.deepinfra.com/anthropic/v1/messages"
+
+[catalog]
+url = "/models"

@@ -1,0 +1,15 @@
+title = "Groq"
+base_url = "https://api.groq.com/openai/v1"
+auth = "bearer"
+key_env = "GROQ_API_KEY"
+models_dev = "groq"
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/responses"
+speech = "/audio/speech"
+transcriptions = "/audio/transcriptions"
+translations = "/audio/translations"
+
+[catalog]
+url = "/models"

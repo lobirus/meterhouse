@@ -16,12 +16,13 @@ use crate::{
     options::{self, Options},
     routing::Route,
     rules::Rule,
+    server::Api,
 };
 
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
 
 /// Definitions that only make sense once a `base_url` is given.
-const TEMPLATES: [&str; 3] = ["vllm", "sglang", "generic"];
+const TEMPLATES: [&str; 4] = ["vllm", "sglang", "generic", "azure"];
 
 pub struct Config {
     pub listen: String,
@@ -106,16 +107,6 @@ pub enum Billing {
     Seat,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Endpoints {
-    pub chat: Option<String>,
-    pub messages: Option<String>,
-    pub responses: Option<String>,
-    pub embeddings: Option<String>,
-    pub count_tokens: Option<String>,
-}
-
 /// Dollars per million tokens.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 pub struct Price {
@@ -188,10 +179,16 @@ pub struct Provider {
     pub limits_url: Option<String>,
     #[serde(default = "metered")]
     pub billing: Billing,
-    pub endpoints: Endpoints,
+    /// What it offers, and where after `base_url`.
+    pub endpoints: HashMap<Api, String>,
+    /// People can also use the rest of its API, under `/pass`. It shares one account, and files in it, between everyone.
+    #[serde(default)]
+    pub pass: bool,
     pub catalog: Option<Catalog>,
     #[serde(default)]
     pub models: BTreeMap<String, ModelPrice>,
+    /// Its name on models.dev, which knows prices that providers do not publish themselves.
+    pub models_dev: Option<String>,
     /// Use another provider's price list.
     pub prices_from: Option<String>,
     /// Price for models with no price of their own, such as everything on an on-prem server.
@@ -490,9 +487,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.providers["gpu1"].url("/models"), "http://a:8000/v1/models");
-        assert!(c.providers["gpu1"].endpoints.messages.is_none());
+        assert!(!c.providers["gpu1"].endpoints.contains_key(&Api::Messages));
         let gpu2 = &c.providers["gpu2"].endpoints;
-        assert!(gpu2.messages.is_some() && gpu2.chat.is_some());
+        assert!(gpu2.contains_key(&Api::Messages) && gpu2.contains_key(&Api::Chat));
     }
 
     #[test]

@@ -1,0 +1,13 @@
+title = "Scaleway"
+base_url = "https://api.scaleway.ai/v1"
+auth = "bearer"
+key_env = "SCALEWAY_API_KEY"
+models_dev = "scaleway"
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+transcriptions = "/audio/transcriptions"
+
+[catalog]
+url = "/models"

@@ -1,0 +1,12 @@
+title = "OVHcloud"
+base_url = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
+auth = "bearer"
+key_env = "OVHCLOUD_API_KEY"
+models_dev = "ovhcloud"
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"

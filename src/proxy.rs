@@ -2,13 +2,14 @@
 
 use std::{
     convert::Infallible,
+    ops::Range,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use axum::{
     body::{Body, Bytes},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     response::Response,
 };
 use bytes::BytesMut;
@@ -23,7 +24,7 @@ use crate::{
     cache::Answer,
     config::{Auth, Billing, Provider},
     guard::{self, Act, Guard, Hidden, Restore},
-    routing::resolve,
+    routing::{Target, provider, resolve},
     rules::{self, Rule, Ticket, What},
     server::{Api, App, authenticate, claude_login, error, error_json, own_sign_in},
     sign_in, sse,
@@ -110,6 +111,31 @@ fn session(caller: &Caller, headers: &HeaderMap) -> Option<u64> {
     Some(u64::from_be_bytes(hash[..8].try_into().expect("a hash is longer")))
 }
 
+fn new_record(caller: Caller, api: Api, headers: &HeaderMap, requested: &str, target: Target, billing: Billing) -> Record {
+    Record {
+        started_at: Utc::now(),
+        caller,
+        tags: tags(headers),
+        api: api.name(),
+        requested_model: requested.into(),
+        provider: target.0,
+        model: target.1,
+        billing,
+        streamed: false,
+        status: 0,
+        outcome: Outcome::Error,
+        error: None,
+        attempts: 0,
+        usage: Usage::default(),
+        cost_nanousd: None,
+        cached: false,
+        kept: None,
+        trace: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(String::from),
+        first_byte_ms: None,
+        duration_ms: 0,
+    }
+}
+
 async fn answer(
     app: Arc<App>,
     api: Api,
@@ -119,9 +145,15 @@ async fn answer(
     mut body: Bytes,
     checked: bool,
 ) -> Response {
-    let started = Instant::now();
-    let Ok(mut fields) = serde_json::from_slice::<Fields>(&body) else {
-        return error(api, StatusCode::BAD_REQUEST, "The request body is not a JSON object");
+    let fields = match api.is_form() {
+        true => model_in_form(&body).and_then(|at| {
+            let model = String::from_utf8_lossy(&body[at]);
+            Some(Fields::from_iter([("model".to_string(), serde_json::value::to_raw_value(&model).ok()?)]))
+        }),
+        false => serde_json::from_slice::<Fields>(&body).ok(),
+    };
+    let Some(mut fields) = fields else {
+        return error(api, StatusCode::BAD_REQUEST, if api.is_form() { "model is missing" } else { "The request body is not a JSON object" });
     };
     let field = |name: &str| fields.get(name).and_then(|v| serde_json::from_str::<Value>(v.get()).ok());
     let Some(Value::String(requested)) = field("model") else {
@@ -136,39 +168,11 @@ async fn answer(
     };
 
     let first = targets[0].clone();
-    let mut call = Call {
-        record: Record {
-            started_at: Utc::now(),
-            caller,
-            tags: tags(&headers),
-            api: api.name(),
-            requested_model: requested.clone(),
-            billing: config.providers[&first.0].billing,
-            provider: first.0,
-            model: first.1,
-            streamed: field("stream") == Some(Value::Bool(true)),
-            status: 0,
-            outcome: Outcome::Error,
-            error: None,
-            attempts: 0,
-            usage: Usage::default(),
-            cost_nanousd: None,
-            cached: false,
-            kept: None,
-            trace: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(String::from),
-            first_byte_ms: None,
-            duration_ms: 0,
-        },
-        client_usage: field("stream_options").is_some_and(|o| o["include_usage"] == true),
-        app: app.clone(),
-        api,
-        started,
-        hidden: Hidden::default(),
-        guards: vec![],
-        cache: None,
-        keep_days: None,
-        running: None,
-    };
+    let billing = config.providers[&first.0].billing;
+    let mut record = new_record(caller, api, &headers, &requested, first, billing);
+    record.streamed = field("stream") == Some(Value::Bool(true));
+    let mut call = Call::new(app.clone(), api, record);
+    call.client_usage = field("stream_options").is_some_and(|o| o["include_usage"] == true);
 
     let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&call.record.caller)).collect();
     targets.retain(|t| rules::allowed(&rules, &requested, t));
@@ -176,7 +180,8 @@ async fn answer(
         let message = format!("You may not use {requested}. Ask an administrator for access");
         return call.refuse(StatusCode::FORBIDDEN, "not allowed", &message);
     }
-    if checked {
+    // Files can hold anything, so rules about text skip them.
+    if checked && !api.is_form() {
         let covering = rules.iter().filter(|r| targets.iter().any(|t| r.covers(&requested, t)));
         for (rule, guard) in covering.clone().filter_map(|r| Some((r, if let What::Guard(g) = &r.what { Some(g) } else { None }?))) {
             if let Err((status, message)) = call.check(guard, &mut body).await {
@@ -247,7 +252,7 @@ async fn answer(
             Ok(r) => matches!(r.status().as_u16(), 408 | 429 | 500 | 502 | 503 | 504 | 529),
             Err(_) => true,
         };
-        app.health.report(&target, (!failed).then(|| started.elapsed().as_secs_f64() * 1000.0));
+        app.health.report(&target, (!failed).then(|| call.started.elapsed().as_secs_f64() * 1000.0));
         if failed && i < last {
             let status = sent.as_ref().map_or(0, |r| r.status().as_u16());
             tracing::warn!(provider = target.0, status, "trying the next model");
@@ -323,6 +328,70 @@ fn tags(headers: &HeaderMap) -> Vec<String> {
     tags
 }
 
+/// Where a form with files names the model.
+fn model_in_form(body: &[u8]) -> Option<Range<usize>> {
+    let find = |text: &[u8], from: usize| body.get(from..)?.windows(text.len()).position(|w| w == text).map(|at| from + at);
+    let name = find(b"name=\"model\"", 0)?;
+    let start = find(b"\r\n\r\n", name)? + 4;
+    Some(start..find(b"\r\n", start)?)
+}
+
+/// Passes a request on as it is, for what Meterhouse does not know itself.
+pub async fn pass(app: Arc<App>, name: &str, path: &str, method: Method, headers: HeaderMap, body: Bytes) -> Response {
+    let refuse = |status, message: &str| error(Api::Other, status, message);
+    let caller = match authenticate(&app, &headers).await {
+        Ok(caller) => caller,
+        Err((status, message)) => return refuse(status, &message),
+    };
+    let config = app.config();
+    let provider = match provider(&config, name) {
+        Ok(provider) if provider.pass => provider,
+        Ok(_) => return refuse(StatusCode::FORBIDDEN, &format!("An administrator has to allow this first, with pass = true for {name}")),
+        Err(message) => return refuse(StatusCode::NOT_FOUND, &message),
+    };
+    let target = (name.to_string(), path.split('?').next().unwrap_or_default().to_string());
+    let asked = format!("{name}/{}", target.1);
+    let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&caller)).collect();
+    if !rules::allowed(&rules, &asked, &target) {
+        return refuse(StatusCode::FORBIDDEN, "You may not use this. Ask an administrator for access");
+    }
+    if rules.iter().any(|r| matches!(r.what, What::Guard(_)) && r.covers(&asked, &target)) {
+        return refuse(StatusCode::FORBIDDEN, "A guardrail applies to you, and it cannot check this kind of request");
+    }
+    match app.meters.check(&app.store.pool, &config.time_zone, &rules, &caller, &asked, &target).await {
+        Ok(None) => {}
+        Ok(Some(reached)) => return refuse(StatusCode::TOO_MANY_REQUESTS, &reached.message),
+        Err(_) => return refuse(StatusCode::SERVICE_UNAVAILABLE, "Meterhouse cannot reach its database"),
+    }
+    let key = match secrets(provider, Token::Saved(None)) {
+        Ok(Some((name, keys))) => Some((name, keys[caller.user_id as usize % keys.len()].clone())),
+        Ok(None) => None,
+        Err((status, message)) => return refuse(status, &message),
+    };
+    let running = app.meters.start(&rules, &caller, &asked, &target);
+    let mut out = self::headers(provider, provider.auth == Auth::XApiKey, &headers, false, true);
+    out.extend(key);
+    let record = new_record(caller, Api::Other, &headers, &asked, target, provider.billing);
+    let mut call = Call::new(app.clone(), Api::Other, record);
+    call.running = Some(running);
+    let sent = app.http.request(method, provider.url(&format!("/{path}"))).headers(out).body(body).send().await;
+    call.record.attempts = 1;
+    call.record.status = sent.as_ref().map_or(502, |r| r.status().as_u16());
+    call.record.outcome = if call.record.status < 400 { Outcome::Ok } else { Outcome::Error };
+    let Ok(upstream) = sent else {
+        call.finish(Bytes::new(), Bytes::new());
+        return refuse(StatusCode::BAD_GATEWAY, &format!("{name} could not be reached"));
+    };
+    let mut reply = reply(&upstream, &call.record);
+    for wanted in [header::CONTENT_TYPE, header::CONTENT_DISPOSITION] {
+        if let Some(value) = upstream.headers().get(&wanted) {
+            reply = reply.header(wanted, value);
+        }
+    }
+    call.finish(Bytes::new(), Bytes::new());
+    reply.body(Body::from_stream(upstream.bytes_stream())).expect("headers were already valid")
+}
+
 type Refusal = (StatusCode, String);
 
 /// A person's sign-in to a provider.
@@ -342,20 +411,13 @@ fn plan(
     client: &HeaderMap,
     token: Token,
 ) -> Result<Plan, Refusal> {
-    let e = &provider.endpoints;
-    let native = match api {
-        Api::Chat => &e.chat,
-        Api::Messages => &e.messages,
-        Api::Responses => &e.responses,
-        Api::Embeddings => &e.embeddings,
-        Api::CountTokens => &e.count_tokens,
-    };
-    let (path, mode) = match (native, api) {
-        (Some(path), _) => (path, Mode::Native),
-        (None, Api::Messages) if e.chat.is_some() => (e.chat.as_ref().unwrap(), Mode::MessagesToChat),
-        (None, Api::Chat) if e.messages.is_some() => (e.messages.as_ref().unwrap(), Mode::ChatToMessages),
-        (None, Api::Responses) if e.chat.is_some() => (e.chat.as_ref().unwrap(), Mode::ResponsesToChat),
-        (None, Api::Responses) if e.messages.is_some() => (e.messages.as_ref().unwrap(), Mode::ResponsesToMessages),
+    let has = |api: Api| provider.endpoints.get(&api);
+    let (path, mode) = match (has(api), api, has(Api::Chat), has(Api::Messages)) {
+        (Some(path), ..) => (path, Mode::Native),
+        (_, Api::Messages, Some(chat), _) => (chat, Mode::MessagesToChat),
+        (_, Api::Chat, _, Some(messages)) => (messages, Mode::ChatToMessages),
+        (_, Api::Responses, Some(chat), _) => (chat, Mode::ResponsesToChat),
+        (_, Api::Responses, _, Some(messages)) => (messages, Mode::ResponsesToMessages),
         _ => {
             let message = format!("{} does not support the {} API", provider.title, api.name());
             return Err((StatusCode::NOT_FOUND, message));
@@ -364,7 +426,10 @@ fn plan(
 
     let mut hide_usage = false;
     let mut tools = Tools::default();
-    let body = if mode == Mode::Native {
+    let body = if api.is_form() {
+        let at = model_in_form(original).expect("it was found before");
+        [&original[..at.start], model.as_bytes(), &original[at.end..]].concat().into()
+    } else if mode == Mode::Native {
         let mut changed = Fields::new();
         let raw = |v: &Value| serde_json::value::to_raw_value(v).expect("a JSON value is valid JSON");
         let model = raw(&model.into());
@@ -402,11 +467,11 @@ fn plan(
     let to_anthropic = api.is_anthropic() && mode == Mode::Native || matches!(mode, Mode::ChatToMessages | Mode::ResponsesToMessages);
     let own = matches!(token, Token::Own(_));
     let secrets = secrets(provider, token)?;
-    Ok(Plan { url: provider.url(path), mode, body, headers: headers(provider, to_anthropic, client, own), secrets, hide_usage, tools })
+    Ok(Plan { url: provider.url(path), mode, body, headers: headers(provider, to_anthropic, client, own, api.is_form()), secrets, hide_usage, tools })
 }
 
 /// Builds the provider's headers from nothing, so no client credential gets through by accident.
-fn headers(provider: &Provider, to_anthropic: bool, client: &HeaderMap, own_sign_in: bool) -> HeaderMap {
+fn headers(provider: &Provider, to_anthropic: bool, client: &HeaderMap, own_sign_in: bool, as_sent: bool) -> HeaderMap {
     let mut out = HeaderMap::new();
     if own_sign_in {
         // The provider expects the coding agent's own request, so everything else it sent goes along too.
@@ -431,11 +496,12 @@ fn headers(provider: &Provider, to_anthropic: bool, client: &HeaderMap, own_sign
             }
         }
     }
-    out.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    // Forms and the like describe themselves here.
+    let kind = client.get(header::CONTENT_TYPE).filter(|_| as_sent).cloned();
+    out.insert(header::CONTENT_TYPE, kind.unwrap_or(HeaderValue::from_static("application/json")));
     if to_anthropic && !out.contains_key("anthropic-version") {
         out.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
     }
-
     out
 }
 
@@ -477,6 +543,21 @@ fn reply(upstream: &reqwest::Response, record: &Record) -> axum::http::response:
 }
 
 impl Call {
+    fn new(app: Arc<App>, api: Api, record: Record) -> Self {
+        Self {
+            app,
+            api,
+            started: Instant::now(),
+            record,
+            client_usage: false,
+            hidden: Hidden::default(),
+            guards: vec![],
+            cache: None,
+            keep_days: None,
+            running: None,
+        }
+    }
+
     /// Looks through the request. What has to be hidden is replaced in `body`.
     async fn check(&mut self, guard: &Guard, body: &mut Bytes) -> Result<(), Refusal> {
         let mut json: Value = serde_json::from_slice(body).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
@@ -932,7 +1013,7 @@ impl Call {
             return;
         }
         app.telemetry.add(&record, &config.options.export);
-        record.kept = keep_days.filter(|_| !sent.is_empty()).map(|days| Kept { request: sent, answer: received, days });
+        record.kept = keep_days.filter(|_| !sent.is_empty() && api != Api::Speech).map(|days| Kept { request: sent, answer: received, days });
         let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&record.caller)).collect();
         app.meters.add(&rules, &record);
         if let Err(error) = app.records.try_send(record) {

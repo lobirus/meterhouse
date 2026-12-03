@@ -1,0 +1,18 @@
+# Set base_url to https://your-resource.openai.azure.com/openai/v1. Ask for deployments by their own names.
+title = "Azure OpenAI"
+auth = "api-key"
+key_env = "AZURE_API_KEY"
+models_dev = "azure"
+max_tokens_field = "max_completion_tokens"
+reasoning_effort = true
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/responses"
+embeddings = "/embeddings"
+completions = "/completions"
+images = "/images/generations"
+image_edits = "/images/edits"
+speech = "/audio/speech"
+transcriptions = "/audio/transcriptions"
+translations = "/audio/translations"

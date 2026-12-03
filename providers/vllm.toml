@@ -7,6 +7,9 @@ reasoning_field = "reasoning_content"
 chat = "/chat/completions"
 responses = "/responses"
 embeddings = "/embeddings"
+completions = "/completions"
+transcriptions = "/audio/transcriptions"
+rerank = "/rerank"
 
 [catalog]
 url = "/models"

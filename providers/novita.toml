@@ -1,0 +1,12 @@
+title = "Novita AI"
+base_url = "https://api.novita.ai"
+auth = "bearer"
+key_env = "NOVITA_API_KEY"
+models_dev = "novita-ai"
+
+[endpoints]
+chat = "/openai/v1/chat/completions"
+messages = "/anthropic/v1/messages"
+
+[catalog]
+url = "/openai/v1/models"

@@ -1,0 +1,12 @@
+title = "Nebius Token Factory"
+base_url = "https://api.tokenfactory.nebius.com/v1"
+auth = "bearer"
+key_env = "NEBIUS_API_KEY"
+models_dev = "nebius"
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"

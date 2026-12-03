@@ -1,0 +1,14 @@
+title = "Alibaba Cloud"
+base_url = "https://dashscope-intl.aliyuncs.com"
+auth = "bearer"
+key_env = "DASHSCOPE_API_KEY"
+models_dev = "alibaba"
+model_prefixes = ["qwen"]
+
+[endpoints]
+chat = "/compatible-mode/v1/chat/completions"
+messages = "/apps/anthropic/v1/messages"
+embeddings = "/compatible-mode/v1/embeddings"
+
+[catalog]
+url = "/compatible-mode/v1/models"

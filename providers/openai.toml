@@ -10,6 +10,13 @@ reasoning_effort = true
 chat = "/chat/completions"
 responses = "/responses"
 embeddings = "/embeddings"
+completions = "/completions"
+moderations = "/moderations"
+images = "/images/generations"
+image_edits = "/images/edits"
+speech = "/audio/speech"
+transcriptions = "/audio/transcriptions"
+translations = "/audio/translations"
 
 # OpenAI does not publish prices through its API. OpenRouter's public list carries OpenAI's own prices.
 [catalog]

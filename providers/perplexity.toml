@@ -1,0 +1,13 @@
+title = "Perplexity"
+base_url = "https://api.perplexity.ai"
+auth = "bearer"
+key_env = "PERPLEXITY_API_KEY"
+models_dev = "perplexity"
+model_prefixes = ["sonar"]
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/v1/responses"
+
+[catalog]
+url = "/v1/models"

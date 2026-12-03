@@ -5,6 +5,11 @@ auth = "none"
 [endpoints]
 chat = "/chat/completions"
 embeddings = "/embeddings"
+completions = "/completions"
+images = "/images/generations"
+speech = "/audio/speech"
+transcriptions = "/audio/transcriptions"
+rerank = "/rerank"
 
 [catalog]
 url = "/models"

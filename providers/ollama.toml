@@ -1,0 +1,15 @@
+# On the same machine. From a container, set base_url to http://host.docker.internal:11434/v1
+title = "Ollama"
+base_url = "http://127.0.0.1:11434/v1"
+auth = "none"
+enabled = false
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/responses"
+messages = "/messages"
+embeddings = "/embeddings"
+completions = "/completions"
+
+[catalog]
+url = "/models"

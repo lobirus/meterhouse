@@ -1,0 +1,13 @@
+title = "MiniMax"
+base_url = "https://api.minimax.io"
+auth = "bearer"
+key_env = "MINIMAX_API_KEY"
+models_dev = "minimax"
+model_prefixes = ["MiniMax-"]
+
+[endpoints]
+chat = "/v1/chat/completions"
+messages = "/anthropic/v1/messages"
+
+[catalog]
+url = "/v1/models"

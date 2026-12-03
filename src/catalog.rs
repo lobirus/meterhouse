@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -18,9 +19,49 @@ use crate::{
 
 type Models = BTreeMap<String, Option<ModelPrice>>;
 
+/// What models.dev says about one provider.
+#[derive(Deserialize)]
+struct Market {
+    models: HashMap<String, MarketModel>,
+}
+
+#[derive(Deserialize)]
+struct MarketModel {
+    cost: Option<MarketCost>,
+}
+
+/// Dollars per million tokens. Some models have no price per token.
+#[derive(Deserialize)]
+struct MarketCost {
+    input: Option<f64>,
+    output: Option<f64>,
+    cache_read: Option<f64>,
+    cache_write: Option<f64>,
+    #[serde(default)]
+    tiers: Vec<MarketCost>,
+    tier: Option<MarketTier>,
+}
+
+#[derive(Deserialize)]
+struct MarketTier {
+    size: i64,
+}
+
+impl MarketCost {
+    fn price(&self) -> Option<Price> {
+        Some(Price { input: self.input?, output: self.output?, cache_read: self.cache_read, cache_write: self.cache_write, cache_write_1h: None })
+    }
+
+    fn all(&self) -> Option<ModelPrice> {
+        let tiers = self.tiers.iter().filter_map(|t| Some(Tier { min_prompt_tokens: t.tier.as_ref()?.size + 1, price: t.price()? }));
+        Some(ModelPrice { price: self.price()?, tiers: tiers.collect() })
+    }
+}
+
 #[derive(Default)]
 pub struct ModelList {
     fetched: RwLock<HashMap<String, Models>>,
+    market: RwLock<HashMap<String, Models>>,
 }
 
 impl ModelList {
@@ -32,6 +73,16 @@ impl ModelList {
         loop {
             let config = app.config();
             wait.values_mut().for_each(|minutes| *minutes = minutes.saturating_sub(1));
+            let wants_prices = config.providers.values().any(|p| p.models_dev.is_some() && p.problem().is_none());
+            if wants_prices && wait.get(MARKET).is_none_or(|m| *m == 0) {
+                match market(&app.http).await {
+                    Ok(prices) => {
+                        *app.models.market.write().unwrap() = prices;
+                        wait.insert(MARKET.into(), 360);
+                    }
+                    Err(error) => tracing::warn!(error = format!("{error:#}"), "no prices from models.dev"),
+                }
+            }
             let due = config.providers.iter().filter_map(|(name, provider)| {
                 let idle = provider.problem().is_some() || wait.get(name).is_some_and(|m| *m > 0);
                 let catalog = provider.catalog.as_ref().filter(|_| !idle)?;
@@ -81,16 +132,25 @@ impl ModelList {
             .rsplit_once('-')
             .filter(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
             .map(|(base, _)| base);
-        let fetched = self.fetched.read().unwrap();
-        let fetched = fetched.get(name);
+        let (fetched, market) = (self.fetched.read().unwrap(), self.market.read().unwrap());
+        let lists = [fetched.get(name), provider.models_dev.as_ref().and_then(|name| market.get(name))];
         [Some(model), undated]
             .into_iter()
             .flatten()
             .find_map(|m| {
-                provider.models.get(m).cloned().or_else(|| fetched.and_then(|f| f.get(m).cloned().flatten()))
+                provider.models.get(m).cloned().or_else(|| lists.iter().flatten().find_map(|list| list.get(m)?.clone()))
             })
             .or_else(|| provider.default_price.map(|price| ModelPrice { price, tiers: vec![] }))
     }
+}
+
+/// Cannot be the name of a provider.
+const MARKET: &str = "/models.dev";
+
+async fn market(http: &reqwest::Client) -> Result<HashMap<String, Models>> {
+    let all: HashMap<String, Market> = http.get("https://models.dev/api.json").timeout(Duration::from_secs(60)).send().await?.error_for_status()?.json().await?;
+    let prices = |m: Market| m.models.into_iter().map(|(id, model)| (id, model.cost.and_then(|c| c.all()))).collect();
+    Ok(all.into_iter().map(|(name, m)| (name, prices(m))).collect())
 }
 
 /// Several keys have spaces or lines between them.
@@ -151,6 +211,14 @@ fn parse(body: &Value, catalog: &Catalog) -> Result<Models> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reads_models_dev() {
+        let cost = r#"{"input": 2, "output": 10, "tiers": [{"input": 4, "output": 15, "tier": {"type": "context", "size": 272000}}]}"#;
+        let price = serde_json::from_str::<MarketCost>(cost).unwrap().all().unwrap();
+        assert_eq!((price.price.output, price.tiers[0].min_prompt_tokens, price.tiers[0].price.input), (10.0, 272_001, 4.0));
+        assert!(serde_json::from_str::<MarketCost>(r#"{"output_audio": 1}"#).unwrap().all().is_none());
+    }
 
     #[test]
     fn reads_prices_tiers_and_unpriced_models() {

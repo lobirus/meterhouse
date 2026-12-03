@@ -1,0 +1,13 @@
+title = "Moonshot AI"
+base_url = "https://api.moonshot.ai"
+auth = "bearer"
+key_env = "MOONSHOT_API_KEY"
+models_dev = "moonshotai"
+model_prefixes = ["kimi-", "moonshot-"]
+
+[endpoints]
+chat = "/v1/chat/completions"
+messages = "/anthropic/v1/messages"
+
+[catalog]
+url = "/v1/models"

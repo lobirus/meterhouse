@@ -1,0 +1,14 @@
+title = "Cohere"
+base_url = "https://api.cohere.ai/compatibility/v1"
+auth = "bearer"
+key_env = "COHERE_API_KEY"
+models_dev = "cohere"
+model_prefixes = ["command-", "embed-", "rerank-"]
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+rerank = "https://api.cohere.com/v2/rerank"
+
+[catalog]
+url = "/models"

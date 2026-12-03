@@ -1,0 +1,16 @@
+title = "Fireworks AI"
+base_url = "https://api.fireworks.ai/inference/v1"
+auth = "bearer"
+key_env = "FIREWORKS_API_KEY"
+models_dev = "fireworks-ai"
+
+[endpoints]
+chat = "/chat/completions"
+messages = "/messages"
+responses = "/responses"
+completions = "/completions"
+embeddings = "/embeddings"
+rerank = "/rerank"
+
+[catalog]
+url = "/models"

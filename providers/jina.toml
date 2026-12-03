@@ -1,0 +1,12 @@
+title = "Jina AI"
+base_url = "https://api.jina.ai/v1"
+auth = "bearer"
+key_env = "JINA_API_KEY"
+model_prefixes = ["jina-"]
+
+[endpoints]
+embeddings = "/embeddings"
+rerank = "/rerank"
+
+[catalog]
+url = "/models"

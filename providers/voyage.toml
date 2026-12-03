@@ -1,0 +1,9 @@
+title = "Voyage AI"
+base_url = "https://api.voyageai.com/v1"
+auth = "bearer"
+key_env = "VOYAGE_API_KEY"
+model_prefixes = ["voyage-"]
+
+[endpoints]
+embeddings = "/embeddings"
+rerank = "/rerank"

@@ -1,0 +1,12 @@
+title = "Cerebras"
+base_url = "https://api.cerebras.ai/v1"
+auth = "bearer"
+key_env = "CEREBRAS_API_KEY"
+models_dev = "cerebras"
+
+[endpoints]
+chat = "/chat/completions"
+completions = "/completions"
+
+[catalog]
+url = "/models"

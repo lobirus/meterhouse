@@ -12,10 +12,11 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::{get, head, post},
+    routing::{any, get, head, post},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
@@ -104,14 +105,42 @@ impl App {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Api {
     Chat,
     Messages,
     Responses,
     Embeddings,
     CountTokens,
+    Completions,
+    Moderations,
+    Images,
+    ImageEdits,
+    Speech,
+    Transcriptions,
+    Translations,
+    Rerank,
+    /// Anything else a provider offers, passed on as it is.
+    Other,
 }
+
+/// Where clients find each one, after `/v1`.
+const PATHS: [(&str, Api); 13] = [
+    ("/chat/completions", Api::Chat),
+    ("/messages", Api::Messages),
+    ("/messages/count_tokens", Api::CountTokens),
+    ("/responses", Api::Responses),
+    ("/embeddings", Api::Embeddings),
+    ("/completions", Api::Completions),
+    ("/moderations", Api::Moderations),
+    ("/images/generations", Api::Images),
+    ("/images/edits", Api::ImageEdits),
+    ("/audio/speech", Api::Speech),
+    ("/audio/transcriptions", Api::Transcriptions),
+    ("/audio/translations", Api::Translations),
+    ("/rerank", Api::Rerank),
+];
 
 impl Api {
     pub fn name(self) -> &'static str {
@@ -121,7 +150,21 @@ impl Api {
             Api::Responses => "responses",
             Api::Embeddings => "embeddings",
             Api::CountTokens => "count_tokens",
+            Api::Completions => "completions",
+            Api::Moderations => "moderations",
+            Api::Images => "images",
+            Api::ImageEdits => "image_edits",
+            Api::Speech => "speech",
+            Api::Transcriptions => "transcriptions",
+            Api::Translations => "translations",
+            Api::Rerank => "rerank",
+            Api::Other => "other",
         }
+    }
+
+    /// Whether clients send files in a form instead of JSON.
+    pub fn is_form(self) -> bool {
+        matches!(self, Api::ImageEdits | Api::Transcriptions | Api::Translations)
     }
 
     pub fn is_anthropic(self) -> bool {
@@ -148,28 +191,31 @@ pub fn router(app: Arc<App>) -> Router {
             }
         })
     };
-    let apis = Router::new()
-        .route("/v1/chat/completions", api(Api::Chat))
-        .route("/v1/messages", api(Api::Messages))
-        .route("/v1/messages/count_tokens", api(Api::CountTokens))
-        .route("/v1/responses", api(Api::Responses))
-        .route("/v1/embeddings", api(Api::Embeddings))
-        .route("/v1/models", get(models))
-        // Claude Code checks this before its first request.
-        .route("/api/hello", head(|| async {}));
+    // Claude Code checks this before its first request.
+    let mut apis = Router::new().route("/api/hello", head(|| async {})).route("/v1/models", get(models));
     // Agents that use both protocols have one address for a provider. Only OpenAI's part of it ends in /v1.
-    let without_v1 = Router::new()
-        .route("/chat/completions", api(Api::Chat))
-        .route("/responses", api(Api::Responses))
-        .route("/embeddings", api(Api::Embeddings))
-        .route("/models", get(models));
+    let mut without_v1 = Router::new().route("/models", get(models));
+    for (path, name) in PATHS {
+        apis = apis.route(&format!("/v1{path}"), api(name));
+        if !name.is_anthropic() {
+            without_v1 = without_v1.route(path, api(name));
+        }
+    }
     apis.clone()
         // Each provider also has an address of its own, for coding agents that sign in to it themselves.
         .nest("/{provider}", apis.merge(without_v1))
+        .route("/pass/{provider}/{*path}", any(pass))
         .route("/healthz", get(health))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .merge(console::router(&app))
         .with_state(app)
+}
+
+async fn pass(State(app): State<Arc<App>>, Path((name, _)): Path<(String, String)>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    // The exact text of the address, because some providers sign it or use encoded slashes.
+    let path = uri.path_and_query().map_or("", |p| p.as_str());
+    let path = path.trim_start_matches("/pass/").split_once('/').map_or("", |(_, rest)| rest);
+    proxy::pass(app, &name, path, method, headers, body).await
 }
 
 async fn health(State(app): State<Arc<App>>) -> Response {

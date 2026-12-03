@@ -1,0 +1,16 @@
+title = "xAI"
+base_url = "https://api.x.ai/v1"
+auth = "bearer"
+key_env = "XAI_API_KEY"
+models_dev = "xai"
+model_prefixes = ["grok-"]
+reasoning_effort = true
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/responses"
+messages = "/messages"
+images = "/images/generations"
+
+[catalog]
+url = "/models"

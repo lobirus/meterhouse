@@ -1,0 +1,12 @@
+title = "Hugging Face"
+base_url = "https://router.huggingface.co/v1"
+auth = "bearer"
+key_env = "HF_TOKEN"
+models_dev = "huggingface"
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/responses"
+
+[catalog]
+url = "/models"

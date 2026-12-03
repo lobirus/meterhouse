@@ -1,0 +1,11 @@
+title = "SambaNova"
+base_url = "https://api.sambanova.ai/v1"
+auth = "bearer"
+key_env = "SAMBANOVA_API_KEY"
+models_dev = "sambanova"
+
+[endpoints]
+chat = "/chat/completions"
+
+[catalog]
+url = "/models"

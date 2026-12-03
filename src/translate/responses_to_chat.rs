@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::{array, copy, messages_to_chat::push_user, text};
-use crate::{config::Provider, usage::Usage};
+use crate::{config::Provider, server::Api, usage::Usage};
 
 /// What Chat Completions cannot say about a tool. By the name the model sees.
 #[derive(Default)]
@@ -133,7 +133,7 @@ pub fn request(body: &Value, model: &str, provider: &Provider) -> Result<(Value,
         &provider.drop_params,
     );
     let effort = &body["reasoning"]["effort"];
-    if effort.is_string() && (provider.reasoning_effort || provider.endpoints.chat.is_none()) {
+    if effort.is_string() && (provider.reasoning_effort || !provider.endpoints.contains_key(&Api::Chat)) {
         out.insert("reasoning_effort".into(), effort.clone());
     }
     let format = &body["text"]["format"];

@@ -1,0 +1,14 @@
+# Uses a Bedrock API key. For another region, set base_url.
+title = "Amazon Bedrock"
+base_url = "https://bedrock-mantle.us-east-1.api.aws"
+auth = "bearer"
+key_env = "AWS_BEARER_TOKEN_BEDROCK"
+models_dev = "amazon-bedrock"
+
+[endpoints]
+chat = "/v1/chat/completions"
+responses = "/v1/responses"
+messages = "/anthropic/v1/messages"
+
+[catalog]
+url = "/v1/models"

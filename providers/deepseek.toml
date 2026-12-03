@@ -1,0 +1,13 @@
+title = "DeepSeek"
+base_url = "https://api.deepseek.com"
+auth = "bearer"
+key_env = "DEEPSEEK_API_KEY"
+models_dev = "deepseek"
+model_prefixes = ["deepseek-"]
+
+[endpoints]
+chat = "/chat/completions"
+messages = "/anthropic/v1/messages"
+
+[catalog]
+url = "/models"

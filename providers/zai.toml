@@ -1,0 +1,13 @@
+title = "Z.ai"
+base_url = "https://api.z.ai/api"
+auth = "bearer"
+key_env = "ZAI_API_KEY"
+models_dev = "zai"
+model_prefixes = ["glm-"]
+
+[endpoints]
+chat = "/paas/v4/chat/completions"
+messages = "/anthropic/v1/messages"
+
+[catalog]
+url = "/paas/v4/models"

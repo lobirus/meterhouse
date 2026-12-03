@@ -1,0 +1,16 @@
+title = "Google Gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+auth = "bearer"
+key_env = "GEMINI_API_KEY"
+models_dev = "google"
+model_prefixes = ["gemini-"]
+reasoning_effort = true
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+images = "/images/generations"
+
+[catalog]
+url = "/models"
+strip_prefix = "models/"
