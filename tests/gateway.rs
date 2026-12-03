@@ -852,6 +852,16 @@ async fn tools_follow_rules_and_keys_can_manage() {
     assert!(wiki().await["problem"].as_str().unwrap().starts_with("Sign in to"));
     assert_eq!(admin.send("DELETE", "tools/wiki/sign-in", json!({})).await.0, 200);
 
+    // Copies of requests go to storage.
+    assert_eq!(admin.send("POST", "settings/archive/test", json!({})).await.0, 400, "it is not set up");
+    let archive = json!({"url": format!("{up}/v1/bucket"), "access_key": "id", "secret_key": "not-for-anyone"});
+    assert_eq!(admin.send("PUT", "settings/archive", archive).await.0, 200);
+    assert!(!admin.get("settings").await.to_string().contains("not-for-anyone"));
+    assert_eq!(admin.send("POST", "settings/archive/test", json!({})).await.0, 400, "the storage says no");
+    let sent = g.seen().last().unwrap().clone();
+    assert_eq!(sent.path, "/v1/bucket/test.txt");
+    assert!(sent.headers["authorization"].to_str().unwrap().starts_with("AWS4-HMAC-SHA256 Credential=id/"));
+
     // Without a managing key, the API stays closed.
     let usage = json!({"name": "api", "arguments": {"method": "GET", "path": "/api/usage?by=api"}});
     assert_eq!(ask("/mcp/meterhouse", "tools/call", usage.clone()).await["isError"], true);

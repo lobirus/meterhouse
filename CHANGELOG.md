@@ -12,7 +12,7 @@
 - Model names can balance between models, or pick the fastest or cheapest. Models that keep failing rest. Several keys for a provider share the work.
 - Answers can be repeated from memory, also for questions that mean the same.
 - Email through SMTP or Postmark, alerts to Slack, Teams and Discord, and weekly or monthly reports.
-- Prometheus metrics and OpenTelemetry traces.
+- Prometheus metrics, OpenTelemetry traces, and a copy of all requests in S3 or similar storage, for data warehouses.
 - Prompts that apps use by name, and a page to compare models.
 - Keys can expire, and can manage Meterhouse through its [API](docs/api.md).
 - **HTTPS** with a free certificate, or your own. On Ubuntu, add `--https ai.example.com` to the install command.

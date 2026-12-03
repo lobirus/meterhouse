@@ -86,6 +86,8 @@ struct File {
     alerts: toml::Table,
     #[serde(default)]
     export: toml::Table,
+    #[serde(default)]
+    archive: toml::Table,
 }
 
 fn default_listen() -> String {
@@ -416,7 +418,7 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
     general.extend(secrets.get("METERHOUSE_URL").or(file.public_url).map(|v| ("public_url".into(), v.into())));
     general.extend(secrets.get("METERHOUSE_TIME_ZONE").or(file.time_zone).map(|v| ("time_zone".into(), v.into())));
     general.extend(file.keep_days.map(|v| ("keep_days".into(), v.into())));
-    let sections = [("general", general), ("email", file.email), ("sso", file.sso), ("alerts", file.alerts), ("export", file.export)];
+    let sections = [("general", general), ("email", file.email), ("sso", file.sso), ("alerts", file.alerts), ("export", file.export), ("archive", file.archive)];
     let file_options: toml::Table = sections.into_iter().map(|(name, section)| (name.into(), section.into())).collect();
     let written = merge(saved.options.clone(), file_options.clone());
     let options = options::read(written.clone(), |name| secrets.get(name))?;

@@ -1,4 +1,5 @@
 mod accounts;
+mod archive;
 mod audit;
 mod browser;
 mod cache;
@@ -71,7 +72,7 @@ async fn serve(files: Files, store: impl AsyncFnOnce() -> Result<Store>) -> Resu
     let (ready, models_ready) = tokio::sync::oneshot::channel();
     let background = tokio::spawn({
         let app = app.clone();
-        async move { tokio::join!(ModelList::refresh_forever(&app, ready), app.reload_forever(), notify::watch_forever(&app), telemetry::export_forever(&app, traces)) }
+        async move { tokio::join!(ModelList::refresh_forever(&app, ready), app.reload_forever(), notify::watch_forever(&app), telemetry::export_forever(&app, traces), archive::save_forever(&app)) }
     });
     // Early requests wait for the model lists, but one unreachable provider cannot hold up the rest.
     let _ = tokio::time::timeout(Duration::from_secs(5), models_ready).await;

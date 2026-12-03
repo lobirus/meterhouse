@@ -93,6 +93,12 @@ report = "week"                      # or "month"
 otlp = "https://otel.example.com:4318"
 headers = "$OTEL_HEADERS"
 people = false                       # add email addresses
+
+[archive]                            # a list of all requests every hour, as requests/2026-12-03/14.jsonl
+url = "https://s3.eu-central-1.amazonaws.com/your-bucket"   # or anything else that speaks S3
+region = "eu-central-1"
+access_key = "$S3_ACCESS_KEY"
+secret_key = "$S3_SECRET_KEY"
 ```
 
 ## HTTPS

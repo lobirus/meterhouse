@@ -121,6 +121,12 @@ pub struct RequestRow {
     pub duration_ms: i32,
 }
 
+/// What a `RequestRow` needs from `TABLES`.
+pub const ROW: &str = "r.id, r.started_at, u.email, t.name AS team, p.name AS project, k.prefix AS key, r.tags, r.api, r.requested_model,
+    r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.cached,
+    EXISTS (SELECT FROM texts x WHERE x.request_id = r.id) AS kept, r.input_tokens,
+    r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.cost_nanousd, r.first_byte_ms, r.duration_ms";
+
 const METRICS: &str = "count(*) AS requests,
     count(*) FILTER (WHERE r.outcome = 'error') AS errors,
     coalesce(sum(r.input_tokens), 0)::bigint AS input_tokens,
@@ -277,13 +283,7 @@ pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, scope: Scope) -
         | "cost_nanousd" | "first_byte_ms" | "duration_ms" => &format!("r.{column}"),
         _ => bail!("cannot sort by {column:?}"),
     };
-    let mut q = QueryBuilder::new(format!(
-        "SELECT r.id, r.started_at, u.email, t.name AS team, p.name AS project, k.prefix AS key, r.tags, r.api, r.requested_model,
-            r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.cached,
-            EXISTS (SELECT FROM texts x WHERE x.request_id = r.id) AS kept, r.input_tokens,
-            r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.cost_nanousd, r.first_byte_ms, r.duration_ms
-         {TABLES}"
-    ));
+    let mut q = QueryBuilder::new(format!("SELECT {ROW} {TABLES}"));
     filter.apply(&mut q, scope, "");
     q.push(format!(" ORDER BY {column} {order} NULLS LAST, r.id {order} LIMIT "));
     q.push_bind(page.limit.clamp(1, 10_000)).push(" OFFSET ").push_bind(page.offset.max(0));

@@ -65,6 +65,14 @@ const sections: Section[] = [
       { id: 'people', title: 'Include email addresses of people', type: 'check' },
     ],
   },
+  {
+    id: 'archive', title: 'Archive', about: 'Saves a list of all requests to your own storage every hour, for data warehouses and for later. Works with Amazon S3, Cloudflare R2, Google Cloud Storage, MinIO and anything else that speaks S3. It starts with the last 7 days, and never has the text of requests.', test: 'Try it', fields: [
+      { id: 'url', title: 'Address with the bucket', placeholder: 'https://s3.eu-central-1.amazonaws.com/your-bucket' },
+      { id: 'region', title: 'Region', placeholder: 'us-east-1' },
+      { id: 'access_key', title: 'Access key ID' },
+      { id: 'secret_key', title: 'Secret access key', type: 'secret' },
+    ],
+  },
 ]
 
 const route = useRoute()
@@ -95,7 +103,7 @@ const test = async () => {
   busy.value = true
   if (await save()) await attempt(async () => {
     await api(`settings/${section.value.id}/test`, 'POST')
-    notify({ sso: 'The sign-in service answers. Try it in a private window', export: 'It works' }[section.value.id] ?? 'Sent')
+    notify({ sso: 'The sign-in service answers. Try it in a private window', export: 'It works', archive: 'It works' }[section.value.id] ?? 'Sent')
   })
   busy.value = false
 }

@@ -17,6 +17,7 @@ pub struct Options {
     pub sso: Sso,
     pub alerts: Alerts,
     pub export: Export,
+    pub archive: Archive,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -111,8 +112,25 @@ pub struct Export {
     pub people: bool,
 }
 
+/// Storage that works like Amazon S3, for a copy of all requests.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Archive {
+    /// With the bucket, such as `https://s3.eu-central-1.amazonaws.com/my-bucket`.
+    pub url: String,
+    pub region: String,
+    pub access_key: String,
+    pub secret_key: String,
+}
+
+impl Archive {
+    pub fn is_on(&self) -> bool {
+        !self.url.is_empty() && !self.access_key.is_empty()
+    }
+}
+
 /// Never shown again once saved.
-pub const SECRETS: [&str; 4] = ["password", "postmark", "client_secret", "headers"];
+pub const SECRETS: [&str; 5] = ["secret_key", "password", "postmark", "client_secret", "headers"];
 pub const SAVED: &str = "(saved)";
 
 /// `secret` finds the value behind a text such as `$SMTP_PASSWORD`.
@@ -134,7 +152,7 @@ pub fn read(mut sections: toml::Table, secret: impl Fn(&str) -> Option<String>) 
     if !["", "week", "month"].contains(&options.alerts.report.as_str()) {
         bail!("alerts.report must be week or month");
     }
-    for (name, url) in [("general.public_url", &options.general.public_url), ("sso.issuer", &options.sso.issuer), ("export.otlp", &options.export.otlp)] {
+    for (name, url) in [("general.public_url", &options.general.public_url), ("sso.issuer", &options.sso.issuer), ("export.otlp", &options.export.otlp), ("archive.url", &options.archive.url)] {
         let valid = reqwest::Url::parse(url).is_ok_and(|u| u.has_host() && u.scheme().starts_with("http"));
         if !url.is_empty() && !valid {
             bail!("{name} must start with https:// or http://");

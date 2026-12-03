@@ -50,6 +50,6 @@ Requests use one with `"prompt": {"id": "support", "variables": {"customer": "An
 
 ## Meterhouse itself
 
-- `GET /api/settings`, `PUT /api/settings/{section}` and `POST /api/settings/{section}/test`. Sections are `general`, `email`, `sso`, `alerts` and `export`.
+- `GET /api/settings`, `PUT /api/settings/{section}` and `POST /api/settings/{section}/test`. Sections are `general`, `email`, `sso`, `alerts`, `export` and `archive`.
 - `GET /api/audit?from=…`: who changed what.
 - `GET /metrics`: for Prometheus.

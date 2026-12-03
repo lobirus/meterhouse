@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    accounts, audit,
+    accounts, archive, audit,
     config::{self, Auth, Billing},
     mcp, notify, options,
     people::{self, Me, Role},
@@ -761,6 +761,7 @@ async fn test_settings(State(app): State<Arc<App>>, Owner(me): Owner, Path(name)
             }
         }
         "export" => telemetry::test(&app).await?,
+        "archive" => archive::test(&app).await?,
         "sso" => _ = sso::discover(&app, &config.options.sso).await?,
         _ => return Err(anyhow!("There is nothing to test").into()),
     }

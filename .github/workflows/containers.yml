@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [install/install.sh, src/shared.rs, src/https.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
+    paths: [install/install.sh, src/shared.rs, src/https.rs, src/archive.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
 
 permissions:
   contents: read
@@ -61,6 +61,19 @@ jobs:
           openssl s_client -connect localhost:5001 -servername ai.example.com </dev/null 2>/dev/null | openssl x509 -noout -issuer | grep -i pebble ||
             { docker logs gateway; docker logs pebble | tail -20; exit 1; }
           curl -fsSk --resolve ai.example.com:5001:127.0.0.1 https://ai.example.com:5001/healthz
+      - name: Storage like Amazon S3
+        run: |
+          docker run -d --network shared --name minio -e MINIO_ROOT_USER=storage -e MINIO_ROOT_PASSWORD=storage-secret quay.io/minio/minio:latest server /data
+          sleep 5
+          docker exec minio sh -c 'mc alias set s http://127.0.0.1:9000 storage storage-secret && mc mb s/requests'
+          docker run -d --network shared --name archive -p 4101:4100 -e DATABASE_URL=postgres://postgres:pg@pg/postgres ghcr.io/lobirus/meterhouse
+          sleep 8
+          token=$(docker exec archive meterhouse setup | sed 's/.*#//')
+          api() { curl -fsS -b jar -c jar -X "$1" -H 'content-type: application/json' "http://127.0.0.1:4101/api/$2" -d "$3"; }
+          api POST accept "{\"token\":\"$token\",\"email\":\"a@example.com\",\"password\":\"a-long-password\"}"
+          api PUT settings/archive '{"url":"http://minio:9000/requests/folder","access_key":"storage","secret_key":"storage-secret"}'
+          api POST settings/archive/test '{}'
+          docker exec minio mc cat s/requests/folder/test.txt | grep 'can write'
       - name: The Ubuntu installer
         run: |
           mkdir package && cp install/install.sh install/meterhouse.toml package
