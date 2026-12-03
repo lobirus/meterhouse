@@ -1,8 +1,8 @@
-//! Translation between the OpenAI Chat Completions and Anthropic Messages protocols,
-//! for providers that speak only one of them.
+//! Translation between OpenAI's two protocols and Anthropic's, for providers that do not speak all of them.
 
 pub mod chat_to_messages;
 pub mod messages_to_chat;
+pub mod responses_to_chat;
 
 use serde_json::{Map, Value};
 

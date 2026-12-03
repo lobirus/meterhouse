@@ -28,7 +28,7 @@ use crate::{
     server::{Api, App, authenticate, claude_login, error, error_json, own_sign_in},
     sign_in, sse,
     store::{Caller, Kept, Outcome, Record, hash},
-    translate::{chat_to_messages, messages_to_chat},
+    translate::{chat_to_messages, messages_to_chat, responses_to_chat::{self, Tools}},
     usage::Usage,
 };
 
@@ -43,6 +43,9 @@ enum Mode {
     MessagesToChat,
     /// OpenAI client, Anthropic provider.
     ChatToMessages,
+    /// Codex, and a provider without OpenAI's newer protocol.
+    ResponsesToChat,
+    ResponsesToMessages,
 }
 
 /// A request in the provider's own words.
@@ -55,6 +58,8 @@ struct Plan {
     secrets: Option<(HeaderName, Vec<HeaderValue>)>,
     /// We asked for a usage report the client did not, so it must not see it.
     hide_usage: bool,
+    /// For `ResponsesToChat` and `ResponsesToMessages`.
+    tools: Tools,
 }
 
 /// One request on its way through.
@@ -349,6 +354,8 @@ fn plan(
         (Some(path), _) => (path, Mode::Native),
         (None, Api::Messages) if e.chat.is_some() => (e.chat.as_ref().unwrap(), Mode::MessagesToChat),
         (None, Api::Chat) if e.messages.is_some() => (e.messages.as_ref().unwrap(), Mode::ChatToMessages),
+        (None, Api::Responses) if e.chat.is_some() => (e.chat.as_ref().unwrap(), Mode::ResponsesToChat),
+        (None, Api::Responses) if e.messages.is_some() => (e.messages.as_ref().unwrap(), Mode::ResponsesToMessages),
         _ => {
             let message = format!("{} does not support the {} API", provider.title, api.name());
             return Err((StatusCode::NOT_FOUND, message));
@@ -356,6 +363,7 @@ fn plan(
     };
 
     let mut hide_usage = false;
+    let mut tools = Tools::default();
     let body = if mode == Mode::Native {
         let mut changed = Fields::new();
         let raw = |v: &Value| serde_json::value::to_raw_value(v).expect("a JSON value is valid JSON");
@@ -383,14 +391,18 @@ fn plan(
         let body: Value = serde_json::from_slice(original).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         let translated = match mode {
             Mode::MessagesToChat => messages_to_chat::request(&body, model, provider),
-            _ => chat_to_messages::request(&body, model, provider),
+            Mode::ChatToMessages => chat_to_messages::request(&body, model, provider),
+            _ => responses_to_chat::request(&body, model, provider).and_then(|(chat, names)| {
+                tools = names;
+                if mode == Mode::ResponsesToChat { Ok(chat) } else { chat_to_messages::request(&chat, model, provider) }
+            }),
         };
         translated.map_err(|m| (StatusCode::BAD_REQUEST, m))?.to_string().into()
     };
-    let to_anthropic = api.is_anthropic() && mode == Mode::Native || mode == Mode::ChatToMessages;
+    let to_anthropic = api.is_anthropic() && mode == Mode::Native || matches!(mode, Mode::ChatToMessages | Mode::ResponsesToMessages);
     let own = matches!(token, Token::Own(_));
     let secrets = secrets(provider, token)?;
-    Ok(Plan { url: provider.url(path), mode, body, headers: headers(provider, to_anthropic, client, own), secrets, hide_usage })
+    Ok(Plan { url: provider.url(path), mode, body, headers: headers(provider, to_anthropic, client, own), secrets, hide_usage, tools })
 }
 
 /// Builds the provider's headers from nothing, so no client credential gets through by accident.
@@ -587,6 +599,11 @@ impl Call {
             }
             Mode::MessagesToChat => messages_to_chat::response(&json, requested, usage).to_string().into(),
             Mode::ChatToMessages => chat_to_messages::response(&json, requested, usage).to_string().into(),
+            Mode::ResponsesToChat => responses_to_chat::response(&json, requested, usage, plan.tools).to_string().into(),
+            Mode::ResponsesToMessages => {
+                let chat = chat_to_messages::response(&json, requested, usage);
+                responses_to_chat::response(&chat, requested, usage, plan.tools).to_string().into()
+            }
         };
         self.remember(&body, &content_type);
         self.finish(plan.body, original);
@@ -664,6 +681,8 @@ enum Output {
     Native { hide_usage: bool },
     Anthropic(messages_to_chat::Stream),
     OpenAi(chat_to_messages::Stream, bool),
+    /// From Anthropic, it goes through the other one first.
+    Responses(Box<responses_to_chat::Stream>, Option<chat_to_messages::Stream>),
 }
 
 fn anthropic_event(v: &Value) -> Bytes {
@@ -692,6 +711,8 @@ impl Output {
             }
             Output::Anthropic(s) => s.feed(json).iter().map(anthropic_event).collect(),
             Output::OpenAi(s, _) => s.feed(json).iter().map(openai_event).collect(),
+            Output::Responses(s, None) => s.feed(json).iter().map(anthropic_event).collect(),
+            Output::Responses(s, Some(first)) => first.feed(json).iter().flat_map(|chunk| s.feed(chunk)).map(|e| anthropic_event(&e)).collect(),
         }
     }
 
@@ -710,6 +731,12 @@ impl Output {
                 }
                 None => vec![openai_event(&error_json(Api::Chat, "api_error", CUT))],
             },
+            Output::Responses(s, first) => {
+                for chunk in first.iter().filter_map(|first| first.finish(usage, false)).flatten() {
+                    s.feed(&chunk);
+                }
+                s.finish(usage).unwrap_or_else(|| s.fail(CUT)).iter().map(anthropic_event).collect()
+            }
         }
     }
 
@@ -717,7 +744,7 @@ impl Output {
         match self {
             Output::Native { .. } => None,
             Output::Anthropic(_) => Some(anthropic_event(&json!({"type": "ping"}))),
-            Output::OpenAi(..) => Some(Bytes::from_static(b": waiting\n\n")),
+            Output::OpenAi(..) | Output::Responses(..) => Some(Bytes::from_static(b": waiting\n\n")),
         }
     }
 }
@@ -740,18 +767,23 @@ impl Out {
 }
 
 impl Call {
-    fn stream(mut self, plan: Plan, mut upstream: reqwest::Response, reply: axum::http::response::Builder) -> Response {
+    fn stream(mut self, mut plan: Plan, mut upstream: reqwest::Response, reply: axum::http::response::Builder) -> Response {
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         let provider_api = match plan.mode {
             Mode::Native => self.api,
-            Mode::MessagesToChat => Api::Chat,
-            Mode::ChatToMessages => Api::Messages,
+            Mode::MessagesToChat | Mode::ResponsesToChat => Api::Chat,
+            Mode::ChatToMessages | Mode::ResponsesToMessages => Api::Messages,
         };
         let mut output = match plan.mode {
             Mode::Native => Output::Native { hide_usage: plan.hide_usage },
             Mode::MessagesToChat => Output::Anthropic(Default::default()),
             Mode::ChatToMessages => {
                 Output::OpenAi(chat_to_messages::Stream::new(&self.record.requested_model), self.client_usage)
+            }
+            Mode::ResponsesToChat | Mode::ResponsesToMessages => {
+                let model = &self.record.requested_model;
+                let first = (plan.mode == Mode::ResponsesToMessages).then(|| chat_to_messages::Stream::new(model));
+                Output::Responses(Box::new(responses_to_chat::Stream::new(model, std::mem::take(&mut plan.tools))), first)
             }
         };
         let mut watch = Watch { api: provider_api, usage: Usage::default(), answered: false, done: false, error: None };
@@ -765,8 +797,10 @@ impl Call {
             let guards = std::mem::take(&mut self.guards);
             // Answers that are checked wait here until they are complete.
             let mut waiting: Vec<(sse::Event, Value)> = vec![];
-            if let Output::Anthropic(s) = &output {
-                out.send(vec![anthropic_event(&s.start(&self.record.requested_model))]).await;
+            match &mut output {
+                Output::Anthropic(s) => out.send(vec![anthropic_event(&s.start(&self.record.requested_model))]).await,
+                Output::Responses(s, _) => out.send(s.start().iter().map(anthropic_event).collect()).await,
+                _ => {}
             }
             loop {
                 let next = tokio::select! {

@@ -158,7 +158,7 @@ fn user(message: &Value, out: &mut Vec<Value>) -> Result<(), String> {
 }
 
 /// Some chat templates also refuse two user messages in a row, so text is joined to the last one.
-fn push_user(content: Value, out: &mut Vec<Value>) {
+pub fn push_user(content: Value, out: &mut Vec<Value>) {
     if let (Some(last), Value::String(new)) = (out.last_mut(), &content) {
         if let (true, Value::String(old)) = (last["role"] == "user", &mut last["content"]) {
             old.push_str("\n\n");
