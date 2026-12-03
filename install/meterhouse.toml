@@ -1,8 +1,12 @@
 # Meterhouse settings. Provider keys belong in secrets.env, next to this file.
-# Everything here wins over the console and applies within seconds. Only "listen" needs a restart.
+# Everything here wins over the console and applies within seconds. Only "listen" and "https" need a restart.
 
-# Use "0.0.0.0:4100" to accept other computers. Put HTTPS in front of it outside a private network.
+# Use "0.0.0.0:4100" to accept other computers. Use HTTPS outside a private network.
 listen = "127.0.0.1:4100"
+
+# HTTPS with a free certificate. The domain has to lead to this server, with port 443 open.
+# [https]
+# domain = "ai.example.com"
 
 # Your own model server. The template can be "vllm", "sglang" or "generic".
 # [providers.gpu1]

@@ -15,6 +15,7 @@
 - Prometheus metrics and OpenTelemetry traces.
 - Prompts that apps use by name, and a page to compare models.
 - Keys can expire, and can manage Meterhouse through its [API](docs/api.md).
+- **HTTPS** with a free certificate, or your own. On Ubuntu, add `--https ai.example.com` to the install command.
 - Settings and secrets can come from [Vault, Consul or etcd](docs/settings.md).
 - Ready-made Docker images, and a file for Kubernetes.
 

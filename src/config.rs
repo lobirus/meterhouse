@@ -13,6 +13,7 @@ use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    https::Https,
     options::{self, Options},
     routing::Route,
     rules::Rule,
@@ -27,6 +28,7 @@ const TEMPLATES: [&str; 6] = ["vllm", "sglang", "generic", "azure", "vertex", "m
 
 pub struct Config {
     pub listen: String,
+    pub https: Https,
     /// The address people use, when it differs from `listen`.
     pub public_url: String,
     pub providers: BTreeMap<String, Provider>,
@@ -64,6 +66,8 @@ pub struct SavedProvider {
 struct File {
     #[serde(default = "default_listen")]
     listen: String,
+    #[serde(default)]
+    https: Https,
     public_url: Option<String>,
     #[serde(default)]
     providers: BTreeMap<String, toml::Table>,
@@ -415,10 +419,11 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
     let options = options::read(written.clone(), |name| secrets.get(name))?;
     let time_zone = Some(options.general.time_zone.clone()).filter(|z| !z.is_empty()).unwrap_or_else(|| "UTC".into());
     let public_url = match options.general.public_url.trim_end_matches('/') {
+        "" if !file.https.domain.is_empty() => format!("https://{}", file.https.domain),
         "" => format!("http://{}", listen.replace("0.0.0.0", "localhost")),
         url => url.into(),
     };
-    Ok(Config { listen, public_url, providers, routes, file_routes, rules, time_zone, options, written, file_options })
+    Ok(Config { listen, https: file.https, public_url, providers, routes, file_routes, rules, time_zone, options, written, file_options })
 }
 
 pub fn is_built_in(name: &str) -> bool {

@@ -5,6 +5,7 @@
 #   macOS:   curl -fsSL https://github.com/lobirus/meterhouse/releases/latest/download/install.sh | sh
 #
 # Options: --listen ADDRESS:PORT   accept other computers, for example 0.0.0.0:4100
+#          --https DOMAIN          HTTPS with a free certificate, for example ai.example.com
 #          --uninstall             remove the program, keep settings and data
 # Set DATABASE_URL to use your own PostgreSQL.
 set -eu
@@ -24,12 +25,14 @@ if [ ! -f "$here/meterhouse" ] || [ ! -f "$here/install.sh" ]; then
 fi
 
 listen=
+https=
 uninstall=
 while [ $# -gt 0 ]; do
     case $1 in
         --listen) listen=${2:?--listen needs an address}; shift ;;
+        --https) https=${2:?--https needs a domain}; shift ;;
         --uninstall) uninstall=1 ;;
-        *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
+        *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2 ;;
     esac
     shift
 done
@@ -49,6 +52,16 @@ write_settings() {
     fi
     if [ -n "$listen" ]; then
         sed "s/^listen = .*/listen = \"$listen\"/" "$1/meterhouse.toml" >"$1/meterhouse.toml.new"
+        cat "$1/meterhouse.toml.new" >"$1/meterhouse.toml"
+        rm "$1/meterhouse.toml.new"
+    fi
+    if [ -n "$https" ]; then
+        awk -v domain="domain = \"$https\"" '
+            /^\[/ { here = $0 == "[https]" }
+            here && /^domain *=/ { next }
+            { print }
+            $0 == "[https]" { print domain; done = 1 }
+            END { if (!done) print "\n[https]\n" domain }' "$1/meterhouse.toml" >"$1/meterhouse.toml.new"
         cat "$1/meterhouse.toml.new" >"$1/meterhouse.toml"
         rm "$1/meterhouse.toml.new"
     fi
@@ -98,7 +111,7 @@ finish() {
     if link=$(${2#sudo } setup 2>/dev/null); then
         case $address in 0.0.0.0:*) link=$(echo "$link" | sed "s#//localhost:#//$3:#") ;; esac
         printf '\nSet it up in your browser:\n\n    %s\n' "$link"
-        if [ "$(uname -s)" = Linux ] && [ "${address%:*}" = 127.0.0.1 ]; then
+        if [ "$(uname -s)" = Linux ] && [ "${address%:*}" = 127.0.0.1 ] && [ "${link#https}" = "$link" ]; then
             printf '\nIf your browser is on another computer, run this there first:\n\n    ssh -L %s:127.0.0.1:%s %s@%s\n' \
                 "$port" "$port" "${SUDO_USER:-root}" "$3"
         fi
@@ -157,6 +170,8 @@ Restart=always
 RestartSec=2
 TimeoutStopSec=40
 NoNewPrivileges=yes
+# For HTTPS on port 443.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

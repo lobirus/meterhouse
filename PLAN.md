@@ -20,7 +20,6 @@ The gateway, the console, controls and integrations that were planned. [README.m
 
 - **Try it with real accounts.** Single sign-on, Postmark, Slack, Teams, and most providers have only been tested with stand-ins so far.
 - A Helm chart.
-- HTTPS set up by the Ubuntu installer.
 - Sign-in to MCP servers for each person, through OAuth.
 - Exports of requests to object storage and data warehouses.
 

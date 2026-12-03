@@ -31,7 +31,7 @@ curl -fsSL https://github.com/lobirus/meterhouse/releases/latest/download/instal
 curl -fsSL https://github.com/lobirus/meterhouse/releases/latest/download/install.sh | sh
 ```
 
-Run the same command again to upgrade. Put options after `sh -s --`: `--listen 0.0.0.0:4100` lets other computers connect, and `--uninstall` removes the program and keeps your data. Outside a private network, [put HTTPS in front of it](docs/settings.md#https).
+Run the same command again to upgrade. Put options after `sh -s --`: `--listen 0.0.0.0:4100` lets other computers connect, and `--uninstall` removes the program and keeps your data. `--https ai.example.com` also gets a free certificate for your domain. [More about HTTPS](docs/settings.md#https).
 
 **Docker Compose**, anywhere Docker runs:
 

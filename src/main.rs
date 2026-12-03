@@ -7,6 +7,7 @@ mod config;
 mod console;
 mod google;
 mod guard;
+mod https;
 mod mcp;
 mod notify;
 mod options;
@@ -74,9 +75,11 @@ async fn serve(files: Files, store: impl AsyncFnOnce() -> Result<Store>) -> Resu
     // Early requests wait for the model lists, but one unreachable provider cannot hold up the rest.
     let _ = tokio::time::timeout(Duration::from_secs(5), models_ready).await;
 
-    let server = axum::serve(listener, server::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stop_signal());
+    let router = server::router(app.clone());
+    let server = axum::serve(listener, router.clone().into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stop_signal());
+    let server = async { server.await.map_err(anyhow::Error::from) };
     tokio::select! {
-        result = server => result?,
+        result = async { tokio::try_join!(server, https::serve(&config.https, &app.store, router)) } => { result?; }
         // Long answers get a moment to finish, then the program stops anyway.
         _ = async { stop_signal().await; tokio::time::sleep(Duration::from_secs(20)).await } => {}
     }

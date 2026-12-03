@@ -610,6 +610,20 @@ async fn shared_settings_come_from_vault() {
 }
 
 #[tokio::test]
+async fn https_with_your_own_certificate() {
+    let dir = std::env::temp_dir().join("mh_test_certificate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    let args = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost"];
+    assert!(Command::new("openssl").args(args).arg("-keyout").arg(&key).arg("-out").arg(&cert).output().unwrap().status.success());
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let g = Gateway::with("https", &format!("[https]\nlisten = \"127.0.0.1:{port}\"\ncertificate = {cert:?}\nprivate_key = {key:?}")).await;
+    let http = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
+    let reply = http.get(format!("https://localhost:{port}/v1/models")).bearer_auth(&g.key).send().await.unwrap();
+    assert_eq!((reply.status().as_u16(), reply.version()), (200, reqwest::Version::HTTP_2));
+}
+
+#[tokio::test]
 async fn google_cloud_gets_short_lived_tokens() {
     let g = Gateway::start("google").await;
     let pem = Command::new("openssl").args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"]).output().unwrap();

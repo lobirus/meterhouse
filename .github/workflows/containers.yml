@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [src/shared.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
+    paths: [src/shared.rs, src/https.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
 
 permissions:
   contents: read
@@ -49,6 +49,18 @@ jobs:
           works -e VAULT_URL=http://vault:8200/v1/secret/data/meterhouse -e VAULT_ROLE_ID=$role -e VAULT_SECRET_ID=$secret
           works -e CONSUL_URL=http://consul:8500/v1/kv/meterhouse
           works -e ETCD_URL=http://etcd:2379/meterhouse
+      - name: A certificate from an ACME server
+        run: |
+          docker run -d --network shared --name pebble -e PEBBLE_VA_NOSLEEP=1 ghcr.io/letsencrypt/pebble:latest
+          docker cp pebble:/test/certs/pebble.minica.pem ca.pem && chmod a+r ca.pem
+          printf '[https]\ndomain = "ai.example.com"\nlisten = "0.0.0.0:5001"\ndirectory = "https://pebble:14000/dir"\n' > https.toml
+          docker run -d --network shared --network-alias ai.example.com --name gateway -p 5001:5001 \
+            -v "$PWD/ca.pem:/ca.pem" -e SSL_CERT_FILE=/ca.pem -v "$PWD/https.toml:/config/meterhouse.toml" \
+            -e DATABASE_URL=postgres://postgres:pg@pg/postgres ghcr.io/lobirus/meterhouse
+          sleep 20
+          openssl s_client -connect localhost:5001 -servername ai.example.com </dev/null 2>/dev/null | openssl x509 -noout -issuer | grep -i pebble ||
+            { docker logs gateway; docker logs pebble | tail -20; exit 1; }
+          curl -fsSk --resolve ai.example.com:5001:127.0.0.1 https://ai.example.com:5001/healthz
       - name: Kubernetes
         run: |
           kind create cluster --wait 2m

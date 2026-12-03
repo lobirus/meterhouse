@@ -10,14 +10,6 @@ Most people change settings in the console. Everything there can also be in `met
 
 Any text setting can name a secret instead, such as `password = "$SMTP_PASSWORD"`. It is then read from the environment or `secrets.env`.
 
-**Vault, OpenBao, Consul or etcd.** Settings and secrets can also come from there, for example to share them between servers. Use the names they have in `secrets.env`, and `meterhouse.toml` for a whole settings file. Then say where they are, in the environment or `secrets.env`. What is on the server itself wins, and changes apply within half a minute.
-
-| | Address | Sign-in |
-|---|---|---|
-| Vault, OpenBao | `VAULT_URL=https://vault:8200/v1/secret/data/meterhouse` | `VAULT_TOKEN`, or `VAULT_ROLE_ID` and `VAULT_SECRET_ID`, or `VAULT_KUBERNETES_ROLE` |
-| Consul | `CONSUL_URL=http://consul:8500/v1/kv/meterhouse` | `CONSUL_TOKEN` |
-| etcd | `ETCD_URL=http://etcd:2379/meterhouse` | `ETCD_USER` and `ETCD_PASSWORD` |
-
 Everything at once:
 
 ```toml
@@ -100,7 +92,17 @@ people = false                       # add email addresses
 
 ## HTTPS
 
-Docker Compose sets it up with `DOMAIN=ai.example.com docker compose --profile https up -d`. Elsewhere, put any proxy in front. With [Caddy](https://caddyserver.com), this is the whole `/etc/caddy/Caddyfile`:
+```toml
+[https]
+domain = "ai.example.com"            # gets and renews a certificate from Let's Encrypt
+# certificate = "/etc/meterhouse/cert.pem"   # or your own, for a company network
+# private_key = "/etc/meterhouse/key.pem"
+# directory = "https://ca.example.com/acme/acme/directory"   # or from your own ACME server
+```
+
+On Ubuntu, the installer does this with `--https ai.example.com`. The domain has to lead to the server, with port 443 open, and the certificate takes a few seconds the first time. Changes here need a restart. Docker Compose has its own way: `DOMAIN=ai.example.com docker compose --profile https up -d`.
+
+Any other proxy in front works too. With [Caddy](https://caddyserver.com), this is the whole `/etc/caddy/Caddyfile`:
 
 ```
 ai.example.com {
@@ -110,33 +112,15 @@ ai.example.com {
 
 ## Vault, Consul and etcd
 
-Meterhouse rereads both files every five seconds, so anything that writes them works. Only a new `DATABASE_URL` needs a restart.
+Settings and secrets can also come from there, for example to share them between servers. Use the names they have in `secrets.env`, and `meterhouse.toml` for a whole settings file. Then say where they are, in the environment or `secrets.env`:
 
-**Vault**, with a template in Vault Agent:
+| | Address | Sign-in |
+|---|---|---|
+| Vault, OpenBao | `VAULT_URL=https://vault:8200/v1/secret/data/meterhouse` | `VAULT_TOKEN`, or `VAULT_ROLE_ID` and `VAULT_SECRET_ID`, or `VAULT_KUBERNETES_ROLE` |
+| Consul | `CONSUL_URL=http://consul:8500/v1/kv/meterhouse` | `CONSUL_TOKEN` |
+| etcd | `ETCD_URL=http://etcd:2379/meterhouse` | `ETCD_USER` and `ETCD_PASSWORD` |
 
-```hcl
-template {
-  destination = "/etc/meterhouse/secrets.env"
-  perms       = "0640"
-  contents    = <<EOF
-{{ with secret "secret/data/meterhouse" }}{{ range $name, $value := .Data.data }}{{ $name }}={{ $value }}
-{{ end }}{{ end }}
-EOF
-}
-```
-
-**Consul**, with consul-template. `settings.ctmpl` is one line, `{{ key "meterhouse/settings" }}`:
-
-```sh
-consul-template -template "settings.ctmpl:/etc/meterhouse/meterhouse.toml"
-```
-
-**etcd:**
-
-```sh
-etcdctl watch meterhouse/settings -- sh -c \
-  'etcdctl get --print-value-only meterhouse/settings > /etc/meterhouse/meterhouse.toml'
-```
+What is on the server itself wins. Changes apply within half a minute, except a new `DATABASE_URL`, which needs a restart. Anything else that writes the two files works as well, because Meterhouse rereads them every five seconds.
 
 A mistake in a file never stops a running Meterhouse. It keeps the old settings and writes the problem to its log.
 
