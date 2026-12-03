@@ -2,6 +2,7 @@ mod catalog;
 mod config;
 mod proxy;
 mod server;
+mod sign_in;
 mod sse;
 mod store;
 mod translate;
@@ -43,6 +44,18 @@ enum Command {
     },
     /// Show which providers are ready
     Providers,
+    /// Use your own subscription by signing in to a provider in your browser
+    Login(Account),
+    /// End a sign-in
+    Logout(Account),
+}
+
+#[derive(clap::Args)]
+struct Account {
+    provider: String,
+    /// Whose sign-in it is. Not needed if only one person has keys.
+    #[arg(long)]
+    email: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -77,6 +90,20 @@ async fn main() -> Result<()> {
         Command::Providers => {
             for (name, p) in &config.providers {
                 println!("{name:<16} {:<28} {}", p.title, p.problem().unwrap_or_else(|| "ready".into()));
+            }
+            Ok(())
+        }
+        Command::Login(account) => {
+            let (store, base, user, email) = sign_in_account(&config, &account).await?;
+            sign_in::login(&server::http_client()?, &store.pool, &base, user, &account.provider).await?;
+            println!("Signed in. Keys of {email} can now use {}/...", account.provider);
+            Ok(())
+        }
+        Command::Logout(account) => {
+            let (store, base, user, email) = sign_in_account(&config, &account).await?;
+            match sign_in::logout(&server::http_client()?, &store.pool, &base, user, &account.provider).await? {
+                true => println!("Signed out"),
+                false => println!("{email} was not signed in"),
             }
             Ok(())
         }
@@ -128,6 +155,20 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn sign_in_account(config: &config::Config, account: &Account) -> Result<(Store, String, i64, String)> {
+    let provider = config.providers.get(&account.provider).context("no provider has that name")?;
+    if provider.auth != config::Auth::SignIn {
+        anyhow::bail!("{} does not use a Meterhouse sign-in", provider.title);
+    }
+    if let Some(problem) = provider.problem() {
+        anyhow::bail!("{} is not available: {problem}", provider.title);
+    }
+    let base = provider.sign_in_url.clone().context("sign_in_url is missing")?;
+    let store = Store::connect(&config.database_url).await?;
+    let (user, email) = store.person(account.email.as_deref()).await?;
+    Ok((store, base, user, email))
 }
 
 async fn serve(config: config::Config) -> Result<()> {

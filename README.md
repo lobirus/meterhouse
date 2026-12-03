@@ -60,14 +60,13 @@ export ANTHROPIC_BASE_URL=http://localhost:4100
 export ANTHROPIC_CUSTOM_HEADERS="x-meterhouse-key: mh-..."
 ```
 
-**OpenCode Go.** Use models named `opencode-go/...` and send your own Go key in the `x-provider-key` header. If you are the only person using this Meterhouse, put the key in `secrets.env` as `OPENCODE_API_KEY` instead, and add this to `meterhouse.toml`:
+**OpenCode Go.** Sign in once. Your browser opens, and you approve and pick your workspace:
 
-```toml
-[providers.opencode-go]
-enabled = true
-auth = "bearer"
-key_env = "OPENCODE_API_KEY"
+```sh
+meterhouse login opencode-go --email name@example.com
 ```
+
+That person's Meterhouse keys can then use models named `opencode-go/...`. On a server, open the link it prints on any computer. `meterhouse logout opencode-go` ends it.
 
 Go only accepts coding agents that send a session ID, such as OpenCode, Claude Code and Codex.
 

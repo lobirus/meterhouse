@@ -1,9 +1,10 @@
-# Seat subscription. Each person sends their own Go key in the x-provider-key header.
-# It is forwarded and never stored. Go is for coding agents that send their own session header.
+# Seat subscription. Each person signs in with `meterhouse login opencode-go`.
+# Go is for coding agents that send their own session header.
 title = "OpenCode Go"
 enabled = false
 base_url = "https://opencode.ai/inference/go"
-auth = "user-key"
+auth = "sign-in"
+sign_in_url = "https://opencode.ai/console/auth"
 billing = "seat"
 forward_headers = ["user-agent", "x-opencode-session", "x-claude-code-session-id", "session_id", "session-id", "conversation_id"]
 

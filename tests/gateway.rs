@@ -42,6 +42,17 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             tokio::time::sleep(Duration::from_secs(1)).await;
             axum::Json(json!({"data": [{"id": "bare-name"}]})).into_response()
         }
+        "/auth/device/code" => axum::Json(json!({"device_code": "d", "user_code": "AB-CD", "expires_in": 60, "interval": 0,
+            "verification_uri_complete": "/device?user_code=AB-CD"})).into_response(),
+        // The first token is due for renewal at once.
+        "/auth/device/token" if request["device_code"] == "d" => {
+            axum::Json(json!({"access_token": "first", "refresh_token": "once", "expires_in": 0})).into_response()
+        }
+        "/auth/device/token" if request["refresh_token"] == "once" => {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            axum::Json(json!({"access_token": "second", "refresh_token": "next", "expires_in": 3600})).into_response()
+        }
+        "/auth/oauth/revoke" => StatusCode::OK.into_response(),
         "/down/chat" => (StatusCode::SERVICE_UNAVAILABLE, "{}").into_response(),
         "/slow/chat" => {
             let first = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
@@ -54,7 +65,7 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":100}}\n\n",
             "data: [DONE]\n\n"
         )),
-        "/ok/chat" | "/listed/chat" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+        "/ok/chat" | "/listed/chat" | "/go/openai/v1/chat/completions" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})).into_response(),
         "/claude/messages" => {
             let body = concat!(
@@ -123,6 +134,7 @@ impl Gateway {
             server_table("listed", "listed", ""),
             format!("[providers.claude-seat]\nenabled = true\nbase_url = \"{up}/claude\"\n"),
             format!("[providers.anthropic]\nbase_url = \"{up}/claude\"\nkey_env = \"FAKE_KEY\"\n"),
+            format!("[providers.opencode-go]\nenabled = true\nbase_url = \"{up}/go\"\nsign_in_url = \"{up}/auth\"\n"),
             "[providers.openai]\nenabled = false\n[providers.openrouter]\nenabled = false\n".into(),
         ];
         std::fs::write(&config, text.join("\n")).unwrap();
@@ -260,6 +272,34 @@ async fn a_claude_login_reaches_anthropic_and_nobody_else() {
     let rows = g.usage("provider", 4).await;
     let seat = rows.iter().find(|r| r["name"] == "claude-seat").unwrap();
     assert_eq!((&seat["cost_nanousd"], &seat["seat_value_nanousd"]), (&json!(0), &json!(6_000_000)));
+}
+
+// The command and the fake sign-in page have to run at the same time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_sign_in_works_for_its_owner_only() {
+    let g = Gateway::start("sign_in").await;
+    assert_eq!(g.chat("opencode-go/m", false).await.status(), 401, "nobody has signed in yet");
+    let out = meterhouse(&g.config, &["login", "opencode-go"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("/device?user_code=AB-CD") && text.contains("anna@example.com"), "{text} {}", String::from_utf8_lossy(&out.stderr));
+
+    // Both requests need a new token, but a refresh token only works once.
+    let (a, b) = tokio::join!(g.chat("opencode-go/m", false), g.chat("opencode-go/m", false));
+    assert_eq!((a.status().as_u16(), b.status().as_u16()), (200, 200));
+    let seen = g.seen();
+    assert_eq!(seen.iter().filter(|s| s.path == "/auth/device/token").count(), 2, "one sign-in and one renewal");
+    let chats: Vec<_> = seen.iter().filter(|s| s.path.starts_with("/go/")).collect();
+    assert!(chats.len() == 2 && chats.iter().all(|s| s.headers["authorization"] == "Bearer second"));
+
+    let out = meterhouse(&g.config, &["key", "create", "ben@example.com"]);
+    let ben = String::from_utf8(out.stdout).unwrap();
+    let body = json!({"model": "opencode-go/m", "messages": []});
+    let r = g.post("/v1/chat/completions", body).bearer_auth(ben.trim()).send().await.unwrap();
+    assert_eq!(r.status(), 401, "Ben has not signed in");
+
+    assert!(!meterhouse(&g.config, &["logout", "opencode-go"]).status.success(), "two people, so it must ask whose");
+    assert!(meterhouse(&g.config, &["logout", "opencode-go", "--email", "anna@example.com"]).status.success());
+    assert_eq!(g.chat("opencode-go/m", false).await.status(), 401);
 }
 
 #[tokio::test]

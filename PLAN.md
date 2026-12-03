@@ -42,4 +42,4 @@ Later: response caching, prompt management, proxying other MCP tools.
 
 **Claude.** Claude Code can send a person's own login through a gateway, and Anthropic documents which headers must be forwarded. Anthropic's terms also say developers may not "collect, store, or intermediate" Claude logins, and do not say whether a company's internal gateway counts. Ask Anthropic before rolling this out. It is off by default. Logins are forwarded only to Anthropic and never stored, logged or shared.
 
-**OpenCode Go.** Each person uses their own key, which is forwarded and not stored. Go is for coding agents, and requests need the agent's own session header, which is forwarded unchanged.
+**OpenCode Go.** Each person signs in with their own account in the browser, and only their keys can use it. The sign-in is kept in the database, so protect its backups. Go is for coding agents, and requests need the agent's own session header, which is forwarded unchanged.

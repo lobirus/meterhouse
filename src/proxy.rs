@@ -20,7 +20,7 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use crate::{
     config::{Auth, Provider},
     server::{Api, App, authenticate, claude_login, error, error_json, resolve},
-    sse,
+    sign_in, sse,
     store::{Outcome, Record},
     translate::{chat_to_messages, messages_to_chat},
     usage::Usage,
@@ -89,7 +89,8 @@ pub async fn handle(app: Arc<App>, api: Api, headers: HeaderMap, body: Bytes) ->
     let last = targets.len() - 1;
     for (i, (name, model)) in targets.into_iter().enumerate() {
         let provider = &app.config.providers[&name];
-        let plan = match plan(provider, api, &model, &fields, &body, &headers) {
+        let token = sign_in::token(&app, record.caller.user_id, &name).await;
+        let plan = match token.and_then(|t| plan(provider, api, &model, &fields, &body, &headers, t)) {
             Ok(plan) => plan,
             Err(_) if i < last => continue,
             Err((status, message)) => return error(api, status, &message),
@@ -154,6 +155,7 @@ fn plan(
     fields: &Fields,
     original: &Bytes,
     client: &HeaderMap,
+    token: Option<String>,
 ) -> Result<Plan, Refusal> {
     let e = &provider.endpoints;
     let native = match api {
@@ -206,17 +208,23 @@ fn plan(
         translated.map_err(|m| (StatusCode::BAD_REQUEST, m))?.to_string().into()
     };
     let to_anthropic = api.is_anthropic() && mode == Mode::Native || mode == Mode::ChatToMessages;
-    Ok(Plan { url: provider.url(path), mode, body, headers: headers(provider, to_anthropic, client)?, hide_usage })
+    let headers = headers(provider, to_anthropic, client, token)?;
+    Ok(Plan { url: provider.url(path), mode, body, headers, hide_usage })
 }
 
 /// Builds the provider's headers from nothing, so no client credential gets through by accident.
-fn headers(provider: &Provider, to_anthropic: bool, client: &HeaderMap) -> Result<HeaderMap, Refusal> {
+fn headers(
+    provider: &Provider,
+    to_anthropic: bool,
+    client: &HeaderMap,
+    token: Option<String>,
+) -> Result<HeaderMap, Refusal> {
     let mut out = HeaderMap::new();
     if provider.auth == Auth::ClaudeLogin {
         // Anthropic expects Claude Code's own request, so everything else it sent goes along too.
-        const PRIVATE: [&str; 12] = [
+        const PRIVATE: [&str; 11] = [
             "host", "connection", "content-length", "transfer-encoding", "accept-encoding", "cookie", "x-api-key",
-            "x-provider-key", "forwarded", "x-real-ip", "te", "upgrade",
+            "forwarded", "x-real-ip", "te", "upgrade",
         ];
         for (name, value) in client {
             let n = name.as_str();
@@ -245,12 +253,7 @@ fn headers(provider: &Provider, to_anthropic: bool, client: &HeaderMap) -> Resul
         Auth::None => return Ok(out),
         Auth::Bearer => (header::AUTHORIZATION, format!("Bearer {}", provider.key.as_deref().unwrap_or_default())),
         Auth::XApiKey => (HeaderName::from_static("x-api-key"), provider.key.clone().unwrap_or_default()),
-        Auth::UserKey => {
-            let key = client.get("x-provider-key").and_then(|v| v.to_str().ok()).ok_or_else(|| {
-                missing(&format!("Send your own {} key in the x-provider-key header", provider.title))
-            })?;
-            (header::AUTHORIZATION, format!("Bearer {key}"))
-        }
+        Auth::SignIn => (header::AUTHORIZATION, format!("Bearer {}", token.unwrap_or_default())),
         Auth::ClaudeLogin => {
             let login = claude_login(client)
                 .ok_or_else(|| missing("Sign in to Claude Code with your own subscription to use this provider"))?;

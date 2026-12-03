@@ -46,8 +46,8 @@ pub enum Auth {
     None,
     Bearer,
     XApiKey,
-    /// The person's own provider key, sent in `x-provider-key`. Forwarded, never stored.
-    UserKey,
+    /// The person's own account, after `meterhouse login`.
+    SignIn,
     /// The person's own Claude login, sent by Claude Code. Forwarded, never stored.
     ClaudeLogin,
 }
@@ -135,6 +135,8 @@ pub struct Provider {
     pub base_url: String,
     pub auth: Auth,
     pub key_env: Option<String>,
+    /// Where people sign in, for `auth = "sign-in"`.
+    pub sign_in_url: Option<String>,
     #[serde(default = "metered")]
     pub billing: Billing,
     pub endpoints: Endpoints,
@@ -178,6 +180,7 @@ impl Provider {
         match (self.auth, &self.key, &self.key_env) {
             (Auth::Bearer | Auth::XApiKey, None, Some(env)) => Some(format!("needs {env}")),
             (Auth::Bearer | Auth::XApiKey, None, None) => Some("needs key_env".into()),
+            (Auth::SignIn, ..) if self.sign_in_url.is_none() => Some("needs sign_in_url".into()),
             _ => None,
         }
     }

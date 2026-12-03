@@ -15,7 +15,7 @@ pub const KEY_PREFIX: &str = "mh-";
 
 #[derive(Clone)]
 pub struct Store {
-    pool: PgPool,
+    pub pool: PgPool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -104,6 +104,21 @@ impl Store {
         .bind(hash(key))
         .fetch_optional(&self.pool)
         .await
+    }
+
+    /// The person with this email address, or the only person there is.
+    pub async fn person(&self, email: Option<&str>) -> Result<(i64, String)> {
+        let found: Vec<(i64, String)> =
+            sqlx::query_as("SELECT id, email FROM users WHERE $1 IS NULL OR email = lower($1) LIMIT 2")
+                .bind(email)
+                .fetch_all(&self.pool)
+                .await?;
+        match (<[_; 1]>::try_from(found), email) {
+            (Ok([person]), _) => Ok(person),
+            (Err(_), Some(email)) => bail!("{email} has no key yet. Create one with: meterhouse key create {email}"),
+            (Err(none), None) if none.is_empty() => bail!("create a key first: meterhouse key create you@example.com"),
+            (Err(_), None) => bail!("say whose account it is with --email"),
+        }
     }
 
     /// Returns the full key. It cannot be shown again.
