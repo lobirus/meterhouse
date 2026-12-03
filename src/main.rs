@@ -12,6 +12,7 @@ mod options;
 mod people;
 mod prompts;
 mod proxy;
+mod realtime;
 mod report;
 mod routing;
 mod rules;

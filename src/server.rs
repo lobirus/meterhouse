@@ -11,7 +11,7 @@ use anyhow::Result;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State, ws::WebSocketUpgrade},
     http::{HeaderMap, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::{any, get, head, post},
@@ -24,7 +24,7 @@ use crate::{
     cache::Cache,
     catalog::ModelList,
     config::{Auth, Config, Files, Provider, Saved},
-    console, mcp, proxy,
+    console, mcp, proxy, realtime,
     routing::{Health, provider},
     rules::Meters,
     settings,
@@ -46,6 +46,8 @@ pub struct App {
     pub sessions: mcp::Sessions,
     pub telemetry: Telemetry,
     pub http: reqwest::Client,
+    /// For WebSockets, which need the older protocol.
+    pub sockets: reqwest::Client,
     /// Failed console sign-ins by email.
     pub failures: Mutex<HashMap<String, (u32, Instant)>>,
     /// Why a person's last provider sign-in from the console failed.
@@ -68,6 +70,7 @@ impl App {
             sessions: Default::default(),
             telemetry,
             http: http_client()?,
+            sockets: reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).http1_only().build()?,
             failures: Mutex::default(),
             sign_ins: Mutex::default(),
         })
@@ -123,6 +126,7 @@ pub enum Api {
     Transcriptions,
     Translations,
     Rerank,
+    Realtime,
     /// Tools of MCP servers.
     Tools,
     /// Anything else a provider offers, passed on as it is.
@@ -162,6 +166,7 @@ impl Api {
             Api::Transcriptions => "transcriptions",
             Api::Translations => "translations",
             Api::Rerank => "rerank",
+            Api::Realtime => "realtime",
             Api::Tools => "tools",
             Api::Other => "other",
         }
@@ -197,7 +202,7 @@ pub fn router(app: Arc<App>) -> Router {
         })
     };
     // Claude Code checks this before its first request.
-    let mut apis = Router::new().route("/api/hello", head(|| async {})).route("/v1/models", get(models));
+    let mut apis = Router::new().route("/api/hello", head(|| async {})).route("/v1/models", get(models)).route("/v1/realtime", get(realtime));
     // Agents that use both protocols have one address for a provider. Only OpenAI's part of it ends in /v1.
     let mut without_v1 = Router::new().route("/models", get(models));
     for (path, name) in PATHS {
@@ -223,6 +228,21 @@ async fn pass(State(app): State<Arc<App>>, Path((name, _)): Path<(String, String
     let path = uri.path_and_query().map_or("", |p| p.as_str());
     let path = path.trim_start_matches("/pass/").split_once('/').map_or("", |(_, rest)| rest);
     proxy::pass(app, &name, path, method, headers, body).await
+}
+
+#[derive(Deserialize)]
+struct Model {
+    model: String,
+}
+
+async fn realtime(
+    State(app): State<Arc<App>>,
+    only: Option<Path<String>>,
+    Query(wanted): Query<Model>,
+    headers: HeaderMap,
+    socket: WebSocketUpgrade,
+) -> Response {
+    realtime::handle(app, only.map(|p| p.0), wanted.model, headers, socket).await
 }
 
 async fn mcp(State(app): State<Arc<App>>, only: Option<Path<String>>, headers: HeaderMap, body: Bytes) -> Response {

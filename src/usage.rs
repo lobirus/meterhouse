@@ -32,8 +32,8 @@ impl Usage {
             self.output = Some(n("/completion_tokens").unwrap_or(0));
             return;
         }
-        // Responses
-        if let Some(cached) = n("/input_tokens_details/cached_tokens") {
+        // Responses, and the Realtime API
+        if let Some(cached) = n("/input_tokens_details/cached_tokens").or_else(|| n("/input_token_details/cached_tokens")) {
             self.cache_read = cached;
             self.input = n("/input_tokens").map(|i| (i - cached).max(0));
             self.output = n("/output_tokens");

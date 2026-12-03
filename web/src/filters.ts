@@ -92,7 +92,7 @@ const labels: Record<string, string> = {
   '(none)': 'None', metered: 'Pay per use', seat: 'Subscription', ok: 'Done', error: 'Failed', cancelled: 'Cancelled',
   chat: 'Chat Completions', messages: 'Messages', responses: 'Responses', embeddings: 'Embeddings', completions: 'Completions', moderations: 'Moderations',
   images: 'Images', image_edits: 'Image edits', speech: 'Speech', transcriptions: 'Transcription', translations: 'Translation', rerank: 'Reranking',
-  tools: 'Tools', other: 'Other',
+  realtime: 'Realtime', tools: 'Tools', other: 'Other',
   admin: 'Administrator', viewer: 'Viewer', manager: 'Manager', user: 'User',
 }
 export const label = (value: string) => labels[value] ?? value

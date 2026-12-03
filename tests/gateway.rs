@@ -11,9 +11,10 @@ use std::{
 use axum::{
     Router,
     body::Bytes,
-    extract::State,
+    extract::{State, ws::WebSocketUpgrade},
     http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
+    routing::get,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -110,6 +111,19 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
     }
 }
 
+/// Answers every message once, like OpenAI's Realtime API.
+async fn voice(State(log): State<Log>, uri: Uri, headers: HeaderMap, socket: WebSocketUpgrade) -> Response {
+    log.lock().unwrap().push(Seen { path: uri.to_string(), headers, body: Bytes::new() });
+    socket.on_upgrade(async |mut socket| {
+        while let Some(Ok(message)) = socket.recv().await {
+            let usage = json!({"input_tokens": 30, "output_tokens": 20, "input_token_details": {"cached_tokens": 10}});
+            let done = json!({"type": "response.done", "response": {"status": "completed", "usage": usage}});
+            socket.send(message).await.unwrap();
+            socket.send(done.to_string().into()).await.unwrap();
+        }
+    })
+}
+
 struct Gateway {
     url: String,
     config: std::path::PathBuf,
@@ -159,7 +173,7 @@ impl Gateway {
         let log = Log::default();
         let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let up = format!("http://{}", upstream.local_addr().unwrap());
-        let app = Router::new().fallback(fake).with_state(log.clone());
+        let app = Router::new().route("/voice/realtime", get(voice)).fallback(fake).with_state(log.clone());
         tokio::spawn(async move { axum::serve(upstream, app).await.unwrap() });
 
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -726,4 +740,39 @@ async fn tools_follow_rules_and_keys_can_manage() {
     assert_eq!(scim("POST", "Users", json!({"userName": "new@example.com"})).await.0, 409);
     assert_eq!(scim("GET", "Users?count=1", Value::Null).await.1["totalResults"], 3);
     assert_eq!(scim("DELETE", "Users/999", Value::Null).await.0, 404);
+}
+
+#[tokio::test]
+async fn speech_goes_both_ways_and_is_counted() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::{client_async, tungstenite::{Message, client::IntoClientRequest}};
+    let rules = "[[rules]]\nkind = \"limit\"\nmeasure = \"requests\"\namount = 2\nper = \"day\"\nmodels = [\"voice/*\"]";
+    let g = Gateway::with("realtime", rules).await;
+    let text = std::fs::read_to_string(&g.config).unwrap();
+    let voice = format!("[providers.voice]\ntemplate = \"generic\"\nbase_url = \"{}/voice\"\nkey_env = \"FAKE_KEY\"\nendpoints.realtime = \"/realtime\"\n", g.up);
+    std::fs::write(&g.config, text.replace("[[rules]]", &format!("{voice}[[rules]]"))).unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    let address = g.url.trim_start_matches("http://");
+    let connect = async |key: &str| {
+        let mut request = format!("ws://{address}/v1/realtime?model=voice/live").into_client_request().unwrap();
+        // The way browsers do it.
+        request.headers_mut().insert("sec-websocket-protocol", format!("realtime, openai-insecure-api-key.{key}").parse().unwrap());
+        client_async(request, tokio::net::TcpStream::connect(address).await.unwrap()).await
+    };
+    assert!(connect("mh-wrong").await.is_err());
+    let (mut socket, _) = connect(&g.key).await.unwrap();
+    let seen = g.seen().last().unwrap().clone();
+    assert_eq!((seen.path.as_str(), &seen.headers["authorization"]), ("/voice/realtime?model=live", &"Bearer org-secret".parse().unwrap()));
+    for last in [false, true] {
+        socket.send(Message::text("hello")).await.unwrap();
+        assert_eq!(socket.next().await.unwrap().unwrap(), Message::text("hello"));
+        assert!(socket.next().await.unwrap().unwrap().to_string().contains("response.done"));
+        if last {
+            assert!(matches!(socket.next().await, Some(Ok(Message::Close(Some(frame)))) if frame.reason.contains("limit")));
+        }
+    }
+    let used = &g.usage("model", 2).await[0];
+    assert_eq!((used["input_tokens"].as_i64(), used["cache_read_tokens"].as_i64(), used["output_tokens"].as_i64()), (Some(40), Some(20), Some(40)));
+    assert!(connect(&g.key).await.is_err(), "the limit holds for the next conversation too");
 }

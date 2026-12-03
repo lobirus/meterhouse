@@ -68,7 +68,7 @@ struct Plan {
 pub struct Call {
     app: Arc<App>,
     api: Api,
-    started: Instant,
+    pub started: Instant,
     pub record: Record,
     /// The client wants a usage report in the stream.
     client_usage: bool,
@@ -1009,6 +1009,8 @@ impl Call {
         let reports_cost = config.providers.get(&record.provider).is_some_and(|p| p.reports_cost);
         record.cost_nanousd = match record.usage.reported_cost.filter(|_| reports_cost) {
             _ if record.cached || api == Api::Tools => Some(0),
+            // Speech has other prices than text.
+            _ if api == Api::Realtime => None,
             Some(dollars) => Some((dollars * 1e9).round() as i64),
             None => app
                 .models

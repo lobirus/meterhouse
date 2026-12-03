@@ -7,6 +7,7 @@ model_prefixes = ["grok-"]
 reasoning_effort = true
 
 [endpoints]
+realtime = "/realtime"
 chat = "/chat/completions"
 responses = "/responses"
 messages = "/messages"
