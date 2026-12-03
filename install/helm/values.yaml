@@ -5,6 +5,7 @@ host: ai.example.com
 env: {}
 
 # A secret of your own with DATABASE_URL and METERHOUSE_SECRET. Without one, the chart makes it.
+# Argo CD and others that only render charts need it, because the chart would make a new one each time.
 secret: ""
 
 # A PostgreSQL you already have. Without one, the chart starts its own.

@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -15,7 +16,6 @@ use reqwest::Client;
 use ring::{rand::SystemRandom, signature};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::Mutex;
 
 use crate::{sso, store::hash};
 
@@ -35,13 +35,11 @@ struct Token {
 /// By service account. They last an hour.
 type Tokens = HashMap<Vec<u8>, (String, Instant)>;
 
-static TOKENS: Mutex<Option<Tokens>> = Mutex::const_new(None);
+static TOKENS: LazyLock<Mutex<Tokens>> = LazyLock::new(Mutex::default);
 
 pub async fn token(http: &Client, key: &str) -> Result<String> {
-    let mut tokens = TOKENS.lock().await;
-    let tokens = tokens.get_or_insert_default();
     let name = hash(key);
-    if let Some((token, _)) = tokens.get(&name).filter(|(_, until)| *until > Instant::now()) {
+    if let Some((token, _)) = TOKENS.lock().unwrap().get(&name).filter(|(_, until)| *until > Instant::now()) {
         return Ok(token.clone());
     }
     let account: Account = serde_json::from_str(key).context("the key must be the JSON file of a service account")?;
@@ -51,7 +49,7 @@ pub async fn token(http: &Client, key: &str) -> Result<String> {
     let reply = request.timeout(Duration::from_secs(20)).send().await?.error_for_status()?;
     let token: Token = reply.json().await?;
     let until = Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(120));
-    tokens.insert(name, (token.access_token.clone(), until));
+    TOKENS.lock().unwrap().insert(name, (token.access_token.clone(), until));
     Ok(token.access_token)
 }
 

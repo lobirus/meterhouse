@@ -92,3 +92,4 @@ jobs:
           chart --set host=new.example.com --set env.OPENAI_API_KEY=sk-test --set replicas=1
           test "$before" = "$(saved)"
           kubectl -n meterhouse exec deploy/meterhouse -- meterhouse setup | grep -q 'new.example.com/setup#'
+          kubectl -n meterhouse exec deploy/meterhouse -- printenv OPENAI_API_KEY | grep -q sk-test

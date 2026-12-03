@@ -20,6 +20,9 @@ pub type Pairs = HashMap<String, String>;
 /// What was found last, and when.
 static LAST: Mutex<Option<(Instant, Pairs)>> = Mutex::const_new(None);
 
+/// From the last sign-in to Vault, which keeps every token for weeks.
+static VAULT: Mutex<Option<String>> = Mutex::const_new(None);
+
 /// `local` says where to look.
 pub async fn read(local: &Secrets) -> Result<Pairs> {
     if ["VAULT_URL", "CONSUL_URL", "ETCD_URL"].iter().all(|name| local.get(name).is_none()) {
@@ -78,14 +81,26 @@ async fn vault(http: &Client, url: &str, local: &Secrets) -> Result<Pairs> {
         }
         _ => None,
     };
-    let token = match login {
+    let read = async |token: &str| ask(space(http.get(url).header("x-vault-token", token))).await;
+    let reply = match login {
         Some((way, who)) => {
-            let reply = ask(space(http.post(format!("{server}/v1/auth/{way}/login")).json(&who))).await.context("sign-in failed")?;
-            reply["auth"]["client_token"].as_str().map(String::from)
+            let mut token = VAULT.lock().await;
+            let known = match token.as_deref() {
+                Some(token) => read(token).await.ok(),
+                None => None,
+            };
+            match known {
+                Some(reply) => reply,
+                None => {
+                    let reply = ask(space(http.post(format!("{server}/v1/auth/{way}/login")).json(&who))).await.context("sign-in failed")?;
+                    let new = reply["auth"]["client_token"].as_str().context("sign-in failed")?;
+                    *token = Some(new.into());
+                    read(new).await?
+                }
+            }
         }
-        None => local.get("VAULT_TOKEN"),
+        None => read(&local.get("VAULT_TOKEN").context("VAULT_TOKEN is missing")?).await?,
     };
-    let reply = ask(space(http.get(url).header("x-vault-token", token.context("VAULT_TOKEN is missing")?))).await?;
     // Newer ones keep versions, and have the values one level deeper.
     let data = if reply["data"]["metadata"].is_object() { &reply["data"]["data"] } else { &reply["data"] };
     let pairs = data.as_object().context("there is nothing")?.iter();

@@ -16,6 +16,14 @@ stringData:
   METERHOUSE_SECRET: {{ $old.METERHOUSE_SECRET | default "" | b64dec | default (randAlphaNum 48) | quote }}
 ---
 {{- end }}
+apiVersion: v1
+kind: Secret
+metadata: { name: {{ $name }}-env }
+stringData:
+  {{- range $key, $value := .Values.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: {{ $name }} }
@@ -23,7 +31,10 @@ spec:
   replicas: {{ .Values.replicas }}
   selector: { matchLabels: { app: {{ $name }} } }
   template:
-    metadata: { labels: { app: {{ $name }} } }
+    metadata:
+      labels: { app: {{ $name }} }
+      # Changes to these restart it.
+      annotations: { settings: {{ list .Values.env .Values.databaseUrl | toJson | sha256sum }} }
     spec:
       # Answers that are still being written get this long.
       terminationGracePeriodSeconds: 30
@@ -32,12 +43,8 @@ spec:
         - name: meterhouse
           image: {{ .Values.image | default (printf "ghcr.io/lobirus/meterhouse:%s" .Chart.AppVersion) }}
           ports: [{ name: http, containerPort: 4100 }]
-          envFrom: [{ secretRef: { name: {{ $secret }} } }]
-          env:
-            - { name: METERHOUSE_URL, value: {{ printf "https://%s" .Values.host | quote }} }
-            {{- range $key, $value := .Values.env }}
-            - { name: {{ $key }}, value: {{ $value | quote }} }
-            {{- end }}
+          envFrom: [{ secretRef: { name: {{ $secret }} } }, { secretRef: { name: {{ $name }}-env } }]
+          env: [{ name: METERHOUSE_URL, value: {{ printf "https://%s" .Values.host | quote }} }]
           readinessProbe: { httpGet: { path: /healthz, port: http } }
           livenessProbe: { tcpSocket: { port: http }, initialDelaySeconds: 30 }
           resources: {{ toJson .Values.resources }}

@@ -2,6 +2,8 @@
 //!
 //! The server says where to sign in (RFC 9728 and 8414), and Meterhouse introduces itself there (RFC 7591).
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, bail, ensure};
 use axum::http::{StatusCode, header};
 use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
@@ -195,7 +197,7 @@ pub async fn tokens(app: &App, client: &Client, grant: &[(&str, &str)]) -> Resul
     } else if !client.secret.is_empty() {
         fields.push(("client_secret", &client.secret));
     }
-    let reply = request.header(header::ACCEPT, "application/json").body(form(&fields)).send().await?;
+    let reply = request.header(header::ACCEPT, "application/json").body(form(&fields)).timeout(Duration::from_secs(10)).send().await?;
     let status: StatusCode = reply.status();
     sign_in::read(status, reply.json().await.with_context(|| format!("the sign-in service answered {status}"))?)
 }

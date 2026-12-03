@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::{
+    accounts,
     config::{Config, Provider},
     console,
     guard::{self, Act},
@@ -101,6 +102,8 @@ async fn answer(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, only: Opti
                         Some(tool)
                     })),
                     Err(problem) if only.is_some() => return Err((-32603, problem)),
+                    // Not everyone signs in everywhere.
+                    Err(_) if accounts::is_own(&config.providers[&name]) => {}
                     // The others still work.
                     Err(problem) => tracing::warn!(server = name, problem, "no tools"),
                 }
