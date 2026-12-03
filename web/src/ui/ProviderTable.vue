@@ -21,7 +21,10 @@ async function load() {
 }
 attempt(load)
 
-const places: Record<string, string> = { azure: 'https://your-resource.openai.azure.com/openai/v1', mcp: 'https://mcp.example.com/mcp' }
+const places: Record<string, string> = {
+  vertex: 'https://aiplatform.googleapis.com/v1/projects/your-project/locations/global/endpoints/openapi',
+  azure: 'https://your-resource.openai.azure.com/openai/v1', mcp: 'https://mcp.example.com/mcp',
+}
 /** People sign in to these themselves. */
 const seat = (p: Provider) => ['sign-in', 'claude-login'].includes(p.auth)
 
@@ -29,7 +32,7 @@ function status(p: Provider): [string, string] {
   if (!p.enabled) return ['Off', '']
   if (p.problem) return ['Needs a key', '']
   // A server that answers always lists at least one model.
-  if (!p.models && !p.tools && p.auth !== 'claude-login') return ['No models found', 'warn']
+  if (p.models === 0 && !p.tools && p.auth !== 'claude-login') return ['No models found', 'warn']
   return ['Ready', 'good']
 }
 
@@ -101,7 +104,7 @@ const remove = (p: Provider) => attempt(async () => {
       <template v-if="editing === 'new'">
         <label v-if="!tools" class="field">
           <span>Server</span>
-          <select v-model="form.template"><option value="vllm">vLLM</option><option value="sglang">SGLang</option><option value="azure">Azure OpenAI</option><option value="generic">Other, with an OpenAI-compatible API</option></select>
+          <select v-model="form.template"><option value="vllm">vLLM</option><option value="sglang">SGLang</option><option value="azure">Azure OpenAI</option><option value="vertex">Google Vertex AI</option><option value="generic">Other, with an OpenAI-compatible API</option></select>
         </label>
         <label class="field"><span>Name</span><input v-model="form.name" :placeholder="tools ? 'GitHub' : 'GPU 1'" required /></label>
       </template>
@@ -114,7 +117,8 @@ const remove = (p: Provider) => attempt(async () => {
       <label v-if="editing === 'new' || !seat(editing)" class="field">
         <span>API key</span>
         <input v-model="form.key" type="password" autocomplete="off" :disabled="editing !== 'new' && editing.key_in_file" :required="editing !== 'new' && !!editing.problem" :placeholder="editing !== 'new' && editing.has_key ? 'Saved. Type a new one to replace it' : ''" />
-        <small v-if="editing === 'new' && form.template !== 'azure'">Only if your server asks for one</small>
+        <small v-if="editing === 'new' && form.template === 'vertex'">The whole JSON file of a service account</small>
+        <small v-else-if="editing === 'new' && form.template !== 'azure'">Only if your server asks for one</small>
         <small v-else-if="editing !== 'new' && editing.key_in_file">Set in secrets.env</small>
       </label>
       <label v-if="editing !== 'new' && !tools && !seat(editing)" class="check">

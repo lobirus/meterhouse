@@ -39,7 +39,7 @@ Every rule has `title`, `enabled`, `who` (such as `["team:Sales", "person:ana@ex
 
 - `GET /api/models`: every model with its price per million tokens.
 - `GET /api/routes`, `PUT /api/routes/{name}` with `{"targets": ["openai/gpt-5.5", "anthropic/claude-sonnet-5-5"], "pick": "order"}`. `pick` can be `order`, `balance` (with `weights`), `fastest` or `cheapest`. No targets removes the name.
-- `GET /api/providers`, `PUT /api/providers/{name}` with `{"settings": {…}, "key": "…"}`, `DELETE /api/providers/{name}` to forget what was saved. A new server needs a `template` (`vllm`, `sglang`, `azure`, `generic`, or `mcp` for tools) and a `base_url` in its settings.
+- `GET /api/providers`, `PUT /api/providers/{name}` with `{"settings": {…}, "key": "…"}`, `DELETE /api/providers/{name}` to forget what was saved. A new server needs a `template` (`vllm`, `sglang`, `azure`, `vertex`, `generic`, or `mcp` for tools) and a `base_url` in its settings.
 - `GET /api/tools`: the tools of every MCP server.
 
 ## Prompts

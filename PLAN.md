@@ -22,7 +22,6 @@ The gateway, the console, controls and integrations that were planned. [README.m
 - A Helm chart.
 - HTTPS set up by the Ubuntu installer.
 - Sign-in to MCP servers for each person, through OAuth.
-- Google Vertex AI with service accounts.
 - Exports of requests to object storage and data warehouses.
 
 ## Seat subscriptions

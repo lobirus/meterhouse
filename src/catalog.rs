@@ -139,6 +139,8 @@ impl ModelList {
             .flatten()
             .find_map(|m| {
                 provider.models.get(m).cloned().or_else(|| lists.iter().flatten().find_map(|list| list.get(m)?.clone()))
+                    // Some want google/gemini-3.8-flash where models.dev only says gemini-3.8-flash.
+                    .or_else(|| lists[1]?.get(m.split_once('/')?.1)?.clone())
             })
             .or_else(|| provider.default_price.map(|price| ModelPrice { price, tiers: vec![] }))
     }

@@ -119,7 +119,7 @@ pub enum Provider {
 #[derive(Args)]
 pub struct ProviderSet {
     name: String,
-    /// vllm, sglang, azure or generic
+    /// vllm, sglang, azure, vertex or generic
     #[arg(long)]
     template: Option<String>,
     /// For example http://gpu1:8000/v1

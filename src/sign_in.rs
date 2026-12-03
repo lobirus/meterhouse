@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     config::{Auth, Provider},
+    google,
     server::App,
     store::Store,
 };
@@ -193,6 +194,12 @@ pub async fn token(
     name: &str,
     provider: &Provider,
 ) -> Result<Option<String>, (StatusCode, String)> {
+    if let (Auth::Google, Some(key)) = (provider.auth, &provider.key) {
+        return google::token(&app.http, key).await.map(Some).map_err(|error| {
+            tracing::error!(provider = name, error = format!("{error:#}"), "no access to Google Cloud");
+            (StatusCode::BAD_GATEWAY, format!("{} did not accept its service account", provider.title))
+        });
+    }
     let (Auth::SignIn, Some(base)) = (provider.auth, &provider.sign_in_url) else { return Ok(None) };
     match current(app, base, user, name).await {
         Ok(Some(token)) => Ok(Some(token)),

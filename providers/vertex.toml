@@ -1,0 +1,10 @@
+# Set base_url to https://aiplatform.googleapis.com/v1/projects/your-project/locations/global/endpoints/openapi.
+# The key is the JSON file of a service account. Ask for models such as google/gemini-3.8-flash.
+title = "Google Vertex AI"
+auth = "google"
+key_env = "GOOGLE_SERVICE_ACCOUNT"
+models_dev = "google-vertex"
+reasoning_effort = true
+
+[endpoints]
+chat = "/chat/completions"

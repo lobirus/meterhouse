@@ -6,7 +6,7 @@
 - **Guardrails** hide personal data and secrets from providers, or stop requests by words, a policy or a service of your own.
 - **Teams and managers**, single sign-on with OpenID Connect, SCIM, and an audit log.
 - **MCP tools** of all your servers at one address, with keys, rules and records.
-- **28 more providers**, among them Google, Azure, Bedrock, Mistral, Groq, DeepSeek, xAI and Ollama. Prices come from models.dev where a provider does not publish them.
+- **29 more providers**, among them Google, Vertex AI, Azure, Bedrock, Mistral, Groq, DeepSeek, xAI and Ollama. Prices come from models.dev where a provider does not publish them.
 - **More APIs:** images, speech, transcription, reranking, moderation, the Realtime API, and anything else a provider has through `/pass`.
 - Codex and other apps that use the Responses API work with every model.
 - Model names can balance between models, or pick the fastest or cheapest. Models that keep failing rest. Several keys for a provider share the work.

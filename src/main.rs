@@ -5,6 +5,7 @@ mod catalog;
 mod cli;
 mod config;
 mod console;
+mod google;
 mod guard;
 mod mcp;
 mod notify;

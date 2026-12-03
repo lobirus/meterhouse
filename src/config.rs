@@ -23,7 +23,7 @@ use crate::{
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
 
 /// Definitions that only make sense once a `base_url` is given.
-const TEMPLATES: [&str; 5] = ["vllm", "sglang", "generic", "azure", "mcp"];
+const TEMPLATES: [&str; 6] = ["vllm", "sglang", "generic", "azure", "vertex", "mcp"];
 
 pub struct Config {
     pub listen: String,
@@ -95,6 +95,8 @@ pub enum Auth {
     XApiKey,
     /// The `api-key` header, as Azure wants it.
     ApiKey,
+    /// The key is a Google service account, which gets short-lived tokens.
+    Google,
     /// The person's own account: their coding agent's sign-in, or else the one from `meterhouse login`.
     SignIn,
     /// The person's own Claude login, sent by Claude Code. Forwarded, never stored.
@@ -231,8 +233,8 @@ impl Provider {
             return Some("off".into());
         }
         match (self.auth, &self.key, &self.key_env) {
-            (Auth::Bearer | Auth::XApiKey | Auth::ApiKey, None, Some(env)) => Some(format!("needs {env}")),
-            (Auth::Bearer | Auth::XApiKey | Auth::ApiKey, None, None) => Some("needs key_env".into()),
+            (Auth::Bearer | Auth::XApiKey | Auth::ApiKey | Auth::Google, None, Some(env)) => Some(format!("needs {env}")),
+            (Auth::Bearer | Auth::XApiKey | Auth::ApiKey | Auth::Google, None, None) => Some("needs key_env".into()),
             (Auth::SignIn, ..) if self.sign_in_url.is_none() => Some("needs sign_in_url".into()),
             _ => None,
         }

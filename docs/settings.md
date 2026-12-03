@@ -26,7 +26,7 @@ public_url = "https://ai.example.com"
 time_zone = "Europe/Budapest"        # where days, weeks and months start
 keep_days = 400                      # delete requests and the audit log after this, 0 keeps them
 
-# A server of your own. Templates: vllm, sglang, azure, generic, and mcp for tools.
+# A server of your own. Templates: vllm, sglang, azure, vertex, generic, and mcp for tools.
 [providers.gpu1]
 template = "vllm"
 base_url = "http://10.0.0.5:8000/v1"

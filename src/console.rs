@@ -562,7 +562,8 @@ struct ProviderRow<'a> {
     key_in_file: bool,
     has_key: bool,
     problem: Option<String>,
-    models: usize,
+    /// Nothing if it cannot say which ones it has.
+    models: Option<usize>,
 }
 
 async fn providers(State(app): State<Arc<App>>, _: Admin) -> Reply {
@@ -581,7 +582,7 @@ async fn providers(State(app): State<Arc<App>>, _: Admin) -> Reply {
         key_in_file: p.key_in_file,
         has_key: p.key.is_some(),
         problem: p.problem(),
-        models: app.models.names(name, p).len(),
+        models: Some(app.models.names(name, p).len()).filter(|n| *n > 0 || p.catalog.is_some()),
     });
     Ok(Json(json!(rows.collect::<Vec<_>>())))
 }

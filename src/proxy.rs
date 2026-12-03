@@ -562,6 +562,7 @@ pub fn secrets(provider: &Provider, token: Token) -> Result<Option<(HeaderName, 
         (Auth::Bearer, _) => (header::AUTHORIZATION, "Bearer ", keys()),
         (Auth::XApiKey, _) => (HeaderName::from_static("x-api-key"), "", keys()),
         (Auth::ApiKey, _) => (HeaderName::from_static("api-key"), "", keys()),
+        (Auth::Google, _) => return Err(missing("This works for chat only with Google Cloud")),
         (Auth::SignIn | Auth::ClaudeLogin, _) => {
             return Err(missing("Sign in to your coding agent with your own subscription to use this provider"));
         }

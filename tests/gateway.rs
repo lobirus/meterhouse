@@ -114,6 +114,7 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
         "/v1/secret/data/mh" if headers["x-vault-token"] == "t" => {
             axum::Json(json!({"data": {"metadata": {}, "data": {"FAKE_KEY": "from-vault", "meterhouse.toml": "[routes]\nfrom-vault = [\"priced/m\"]"}}})).into_response()
         }
+        "/google/token" => axum::Json(json!({"access_token": "from-google", "expires_in": 3600})).into_response(),
         "/open/files" => axum::Json(json!({"key": headers["authorization"].to_str().unwrap()})).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -606,6 +607,26 @@ async fn shared_settings_come_from_vault() {
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert_eq!(g.chat("from-vault", false).await.status(), 200);
     assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer org-secret", "what is on the server wins");
+}
+
+#[tokio::test]
+async fn google_cloud_gets_short_lived_tokens() {
+    let g = Gateway::start("google").await;
+    let pem = Command::new("openssl").args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"]).output().unwrap();
+    let account = json!({"client_email": "a@b", "private_key": String::from_utf8(pem.stdout).unwrap(), "token_uri": format!("{}/google/token", g.up)});
+    let mut set = program(&g.config);
+    set.args(["provider", "set", "gcp", "--template", "vertex", "--url", &format!("{}/ok", g.up), "--key-stdin"]);
+    let mut set = set.stdin(Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut set.stdin.take().unwrap(), format!("{account:#}").as_bytes()).unwrap();
+    assert!(set.wait().unwrap().success());
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    for _ in 0..2 {
+        assert_eq!(g.chat("gcp/google/gemini-3.8-flash", false).await.status(), 200);
+        assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer from-google");
+    }
+    let asked: Vec<_> = g.seen().into_iter().filter(|s| s.path == "/google/token").collect();
+    assert_eq!(asked.len(), 1, "a token is used again");
+    assert!(String::from_utf8_lossy(&asked[0].body).contains("&assertion="));
 }
 
 /// The text of an answer in OpenAI's protocol, streamed or not.

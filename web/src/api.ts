@@ -23,7 +23,7 @@ export interface Provider {
   name: string; title: string; base_url: string; billing: 'metered' | 'seat'
   auth: 'none' | 'bearer' | 'x-api-key' | 'api-key' | 'sign-in' | 'claude-login'
   enabled: boolean; pass: boolean; tools: boolean; built_in: boolean; in_file: boolean; key_in_file: boolean; has_key: boolean
-  problem: string | null; models: number
+  problem: string | null; models: number | null
 }
 export interface Prompt { name: string; version: number; text: string; who: string; at: string }
 export interface ToolServer {

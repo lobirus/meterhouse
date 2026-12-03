@@ -2,7 +2,7 @@
 
 [![build](https://github.com/lobirus/meterhouse/actions/workflows/build.yml/badge.svg)](https://github.com/lobirus/meterhouse/actions/workflows/build.yml) [![release](https://img.shields.io/github/v/release/lobirus/meterhouse)](https://github.com/lobirus/meterhouse/releases) [![Apache 2.0](https://img.shields.io/badge/licence-Apache_2.0-blue)](LICENSE)
 
-A self-hosted AI gateway. One address in front of OpenAI, Anthropic, Google, Azure, Bedrock and [about 30 more providers](providers), and your own vLLM, SGLang and Ollama servers. Every person has a key, and every request has an exact record of tokens and cost.
+A self-hosted AI gateway. One address in front of OpenAI, Anthropic, Google, Azure, Bedrock, Vertex AI and [about 30 more providers](providers), and your own vLLM, SGLang and Ollama servers. Every person has a key, and every request has an exact record of tokens and cost.
 
 ![Cost by model in the Meterhouse console](docs/console.png)
 
