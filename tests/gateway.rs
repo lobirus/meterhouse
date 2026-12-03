@@ -104,8 +104,18 @@ impl Drop for Gateway {
     }
 }
 
+/// The program, without the settings of whoever runs the tests.
+fn program(config: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_meterhouse"));
+    for name in ["DATABASE_URL", "METERHOUSE_SECRET", "METERHOUSE_LISTEN", "METERHOUSE_URL"] {
+        command.env_remove(name);
+    }
+    command.env("METERHOUSE_CONFIG", config);
+    command
+}
+
 fn meterhouse(config: &std::path::Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_meterhouse")).env("METERHOUSE_CONFIG", config).args(args).output().unwrap()
+    program(config).args(args).output().unwrap()
 }
 
 impl Gateway {
@@ -144,8 +154,7 @@ impl Gateway {
         std::fs::write(&config, text.join("\n")).unwrap();
         std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\nMETERHOUSE_SECRET=s\n")).unwrap();
 
-        let process = Command::new(env!("CARGO_BIN_EXE_meterhouse"))
-            .env("METERHOUSE_CONFIG", &config)
+        let process = program(&config)
             .arg("serve")
             .stdout(Stdio::null())
             .spawn()

@@ -11,7 +11,7 @@ pack() {
     folder=dist/meterhouse-$1
     rm -rf "$folder"
     mkdir "$folder"
-    cp "$2" install/install.sh install/meterhouse.toml LICENSE README.md PLAN.md "$folder/"
+    cp "$2" install/install.sh install/meterhouse.toml LICENSE README.md PLAN.md CHANGELOG.md dist/THIRD-PARTY.txt "$folder/"
     [ -z "${3:-}" ] || cp -R "$3" "$folder/postgres"
     flags=
     [ "$(uname -s)" != Darwin ] || flags="--no-xattrs --no-mac-metadata"
@@ -90,4 +90,5 @@ linux() {
 
 (cd web && npm ci --no-audit --no-fund && npm run build)
 cp install/install.sh dist/
+install/licences.sh > dist/THIRD-PARTY.txt
 for target in ${*:-macos linux}; do $target; done

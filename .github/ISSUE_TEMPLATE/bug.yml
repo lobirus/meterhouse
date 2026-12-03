@@ -1,0 +1,28 @@
+name: Something is not working
+description: A bug in Meterhouse, its console or its installers
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the steps to repeat it. Remove keys, sign-ins and anything else private.
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Version
+      description: From `meterhouse --version`, or the account menu in the console
+    validations: { required: true }
+  - type: dropdown
+    attributes:
+      label: Installed on
+      options: [Ubuntu, macOS, Docker Compose, Built from source, Something else]
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Provider, model and app
+      description: If it is about a request. For example OpenRouter, deepseek-v4-flash, from Claude Code
+  - type: textarea
+    attributes:
+      label: Log
+      description: On Ubuntu, `journalctl -u meterhouse -n 50`. With Docker, `docker compose logs meterhouse`.
+      render: text

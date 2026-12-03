@@ -1,5 +1,7 @@
 # Meterhouse
 
+[![build](https://github.com/lobirus/meterhouse/actions/workflows/build.yml/badge.svg)](https://github.com/lobirus/meterhouse/actions/workflows/build.yml) [![release](https://img.shields.io/github/v/release/lobirus/meterhouse)](https://github.com/lobirus/meterhouse/releases) [![Apache 2.0](https://img.shields.io/badge/licence-Apache_2.0-blue)](LICENSE)
+
 A self-hosted AI gateway. One address in front of OpenAI, Anthropic, OpenRouter, Together, Verda, Vercel and your own vLLM or SGLang servers, with a key for each person and an exact record of tokens and cost.
 
 The web console shows cost, tokens, errors and speed by model, person, project or key. Every list can be filtered, rearranged, saved as a view and exported to Excel or CSV.
@@ -9,6 +11,8 @@ The web console shows cost, tokens, errors and speed by model, person, project o
 Everything is open source under Apache 2.0. There is no paid edition. What comes next is in [PLAN.md](PLAN.md).
 
 ## Install
+
+Version 0.1.0 has no web console yet. Until the next release, use Docker Compose to get it.
 
 **Ubuntu Server 22.04 or newer.** Installs PostgreSQL too.
 
@@ -33,7 +37,8 @@ docker compose up -d
 docker compose exec meterhouse meterhouse setup
 ```
 
-With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker compose --profile https up -d`. 
+With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker compose --profile https up -d`.
+
 ## Set up
 
 **In the browser.** The installer ends with a link. Choose a password, connect your models and get your first key. `meterhouse setup` shows a new link until there is an administrator.
@@ -112,14 +117,6 @@ Every provider has an address like these, `/<provider>/v1`. It only uses that pr
 
 Seat usage is reported separately, at what it would have cost through the API.
 
-## Add a provider
+## Contribute
 
-If it speaks the OpenAI or Anthropic protocol, it needs no code. Add a file to [providers/](providers), using any other as an example, or a `[providers.name]` section to your own `meterhouse.toml`.
-
-## Develop
-
-```sh
-docker run -d -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5499:5432 postgres:16-alpine
-METERHOUSE_TEST_DATABASE=postgres://postgres:dev@127.0.0.1:5499 cargo test
-install/build.sh   # builds the downloads into dist/
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run Meterhouse from source, and how to add a provider without writing code. Report security problems [privately](SECURITY.md).

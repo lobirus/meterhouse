@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.86"
 license = "Apache-2.0"
+repository = "https://github.com/lobirus/meterhouse"
 description = "Self-hosted AI gateway with keys per person and exact token and cost records"
 
 [dependencies]
