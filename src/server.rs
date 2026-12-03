@@ -83,7 +83,7 @@ impl App {
     /// Applies changes to the settings files and to what the console saved.
     pub async fn reload(&self) -> Result<()> {
         let mut sources = self.sources.lock().await;
-        let new = (Files::read(sources.0.path())?, settings::load(&self.store).await?);
+        let new = (Files::read(sources.0.path()).await?, settings::load(&self.store).await?);
         if new == *sources {
             return Ok(());
         }

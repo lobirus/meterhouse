@@ -15,7 +15,7 @@ Everything is open source under Apache 2.0. There is no paid edition.
 - **MCP tools.** One address for the tools of all your MCP servers, with the same keys, rules and records.
 - **Subscriptions.** People can use their own Claude and OpenCode Go seats through their coding agent.
 - **Console.** Dashboards, a live request log, filters, saved views, Excel and CSV exports, prompts that apps use by name, and a page to compare models.
-- **For companies.** Roles and teams, single sign-on, SCIM, an audit log, scheduled reports, Prometheus and OpenTelemetry, and an [API](docs/api.md) for everything.
+- **For companies.** Roles and teams, single sign-on, SCIM, an audit log, scheduled reports, secrets from Vault, Consul or etcd, Prometheus and OpenTelemetry, and an [API](docs/api.md) for everything.
 
 ## Install
 

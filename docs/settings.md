@@ -10,6 +10,14 @@ Most people change settings in the console. Everything there can also be in `met
 
 Any text setting can name a secret instead, such as `password = "$SMTP_PASSWORD"`. It is then read from the environment or `secrets.env`.
 
+**Vault, OpenBao, Consul or etcd.** Settings and secrets can also come from there, for example to share them between servers. Use the names they have in `secrets.env`, and `meterhouse.toml` for a whole settings file. Then say where they are, in the environment or `secrets.env`. What is on the server itself wins, and changes apply within half a minute.
+
+| | Address | Sign-in |
+|---|---|---|
+| Vault, OpenBao | `VAULT_URL=https://vault:8200/v1/secret/data/meterhouse` | `VAULT_TOKEN`, or `VAULT_ROLE_ID` and `VAULT_SECRET_ID`, or `VAULT_KUBERNETES_ROLE` |
+| Consul | `CONSUL_URL=http://consul:8500/v1/kv/meterhouse` | `CONSUL_TOKEN` |
+| etcd | `ETCD_URL=http://etcd:2379/meterhouse` | `ETCD_USER` and `ETCD_PASSWORD` |
+
 Everything at once:
 
 ```toml

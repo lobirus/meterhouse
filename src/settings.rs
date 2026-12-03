@@ -46,7 +46,7 @@ pub async fn load(store: &Store) -> Result<Saved> {
 
 /// Changes some settings of a section. An empty text goes back to the default.
 pub async fn set_options(store: &Store, path: &Path, name: &str, mut changes: toml::Table) -> Result<()> {
-    let files = Files::read(path)?;
+    let files = Files::read(path).await?;
     let mut saved = load(store).await?;
     // What cannot be shown comes back as it was.
     changes.retain(|_, value| value.as_str() != Some(SAVED));
@@ -64,7 +64,7 @@ pub async fn set_options(store: &Store, path: &Path, name: &str, mut changes: to
 }
 
 pub async fn config(store: &Store, path: &Path) -> Result<Config> {
-    Files::read(path)?.config(&load(store).await?)
+    Files::read(path).await?.config(&load(store).await?)
 }
 
 /// Changes some settings of a provider, or adds one. An empty key removes the saved key.
@@ -79,7 +79,7 @@ pub async fn change_provider(
     if name.is_empty() || !name.chars().all(valid) {
         bail!("use only a-z, 0-9 and - in the name, such as gpu-1");
     }
-    let files = Files::read(path)?;
+    let files = Files::read(path).await?;
     let mut saved = load(store).await?;
     if let Some(now) = files.config(&saved)?.providers.get(name) {
         if now.in_file && !settings.is_empty() {

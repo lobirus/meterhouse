@@ -19,6 +19,7 @@ mod rules;
 mod scim;
 mod seal;
 mod server;
+mod shared;
 mod settings;
 mod sign_in;
 mod sse;
@@ -38,7 +39,7 @@ use crate::{catalog::ModelList, config::Files, server::App, store::Store};
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = cli::Cli::parse();
-    let files = Files::read(&cli.config.unwrap_or_else(config::default_path))?;
+    let files = Files::read(&cli.config.unwrap_or_else(config::default_path)).await?;
     let store = || async { Store::connect(&files.database_url()?, files.secret().as_deref()).await };
     match cli.command {
         cli::Command::Serve => serve(files.clone(), store).await,

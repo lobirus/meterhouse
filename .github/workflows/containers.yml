@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
+    paths: [src/shared.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
 
 permissions:
   contents: read
@@ -22,6 +22,33 @@ jobs:
           docker compose exec -T meterhouse meterhouse setup | grep -q 'setup#'
           curl -fsS http://127.0.0.1:4100/ | grep -q '<title>'
           docker compose down
+      - name: Vault, Consul and etcd
+        run: |
+          docker network create shared
+          run() { name=$1; shift; docker run -d --network shared --name "$name" "$@" >/dev/null; }
+          run pg -e POSTGRES_PASSWORD=pg postgres:17-alpine
+          run vault -e VAULT_DEV_ROOT_TOKEN_ID=root hashicorp/vault:1.20
+          run consul hashicorp/consul:1.21
+          run etcd quay.io/coreos/etcd:v3.6.4 etcd --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://etcd:2379
+          sleep 15
+          db=postgres://postgres:pg@pg/postgres
+          settings='public_url = "https://from-the-store.example.com"'
+          in_vault() { docker exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root vault vault "$@"; }
+          in_vault kv put secret/meterhouse DATABASE_URL="$db" meterhouse.toml="$settings"
+          in_vault auth enable approle
+          echo 'path "secret/data/meterhouse" { capabilities = ["read"] }' | docker exec -i -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root vault vault policy write meterhouse -
+          in_vault write auth/approle/role/meterhouse token_policies=meterhouse
+          role=$(in_vault read -field=role_id auth/approle/role/meterhouse/role-id)
+          secret=$(in_vault write -f -field=secret_id auth/approle/role/meterhouse/secret-id)
+          docker exec consul consul kv put meterhouse/DATABASE_URL "$db"
+          docker exec consul consul kv put meterhouse/meterhouse.toml "$settings"
+          docker exec etcd etcdctl put /meterhouse/DATABASE_URL "$db"
+          docker exec etcd etcdctl put /meterhouse/meterhouse.toml "$settings"
+          works() { docker run --rm --network shared "$@" ghcr.io/lobirus/meterhouse meterhouse setup | grep 'from-the-store.example.com/setup#'; }
+          works -e VAULT_URL=http://vault:8200/v1/secret/data/meterhouse -e VAULT_TOKEN=root
+          works -e VAULT_URL=http://vault:8200/v1/secret/data/meterhouse -e VAULT_ROLE_ID=$role -e VAULT_SECRET_ID=$secret
+          works -e CONSUL_URL=http://consul:8500/v1/kv/meterhouse
+          works -e ETCD_URL=http://etcd:2379/meterhouse
       - name: Kubernetes
         run: |
           kind create cluster --wait 2m

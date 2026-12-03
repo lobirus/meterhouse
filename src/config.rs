@@ -17,6 +17,7 @@ use crate::{
     routing::Route,
     rules::Rule,
     server::Api,
+    shared,
 };
 
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
@@ -261,7 +262,7 @@ impl Secrets {
         Ok(Self(pairs))
     }
 
-    fn get(&self, name: &str) -> Option<String> {
+    pub fn get(&self, name: &str) -> Option<String> {
         std::env::var(name)
             .ok()
             .or_else(|| self.0.get(name).cloned())
@@ -285,7 +286,7 @@ pub fn default_path() -> PathBuf {
     }
 }
 
-/// meterhouse.toml and secrets.env as they are on disk.
+/// meterhouse.toml and secrets.env as they are now.
 #[derive(Clone, PartialEq)]
 pub struct Files {
     path: PathBuf,
@@ -294,9 +295,20 @@ pub struct Files {
 }
 
 impl Files {
-    pub fn read(path: &Path) -> Result<Self> {
-        let secrets = Secrets::load(&path.with_file_name("secrets.env"))?;
-        Ok(Self { path: path.into(), text: read_if_present(path)?, secrets })
+    pub async fn read(path: &Path) -> Result<Self> {
+        let mut secrets = Secrets::load(&path.with_file_name("secrets.env"))?;
+        let mut text = read_if_present(path)?;
+        let mut shared = shared::read(&secrets).await?;
+        // What is on this server wins.
+        if let Some(more) = shared.remove("meterhouse.toml") {
+            let more = toml::from_str(&more).context("problem in the shared meterhouse.toml")?;
+            let here = toml::from_str(&text).with_context(|| format!("problem in {}", path.display()))?;
+            text = toml::to_string(&merge(more, here))?;
+        }
+        for (name, value) in shared {
+            secrets.0.entry(name).or_insert(value);
+        }
+        Ok(Self { path: path.into(), text, secrets })
     }
 
     pub fn path(&self) -> &Path {

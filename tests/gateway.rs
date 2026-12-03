@@ -111,6 +111,9 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
         "/mcp" if headers["mcp-session-id"] == "gone" => StatusCode::NOT_FOUND.into_response(),
         "/mcp" => sse(&format!("data: {}\n\ndata: {}\n\n", json!({"method": "notifications/progress"}),
             json!({"id": 1, "result": {"content": [{"type": "text", "text": format!("{} is bela@example.com", request["params"]["arguments"])}]}}))),
+        "/v1/secret/data/mh" if headers["x-vault-token"] == "t" => {
+            axum::Json(json!({"data": {"metadata": {}, "data": {"FAKE_KEY": "from-vault", "meterhouse.toml": "[routes]\nfrom-vault = [\"priced/m\"]"}}})).into_response()
+        }
         "/open/files" => axum::Json(json!({"key": headers["authorization"].to_str().unwrap()})).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -591,6 +594,18 @@ async fn the_console_sets_up_and_respects_roles() {
         assert_eq!(login("wrong password").await.unwrap().status(), 401);
     }
     assert_eq!(login("correct horse").await.unwrap().status(), 429, "guessing is stopped");
+}
+
+#[tokio::test]
+async fn shared_settings_come_from_vault() {
+    let g = Gateway::start("shared").await;
+    assert_eq!(g.chat("from-vault", false).await.status(), 404);
+    let file = g.config.with_file_name("secrets.env");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{text}VAULT_URL={}/v1/secret/data/mh\nVAULT_TOKEN=t\n", g.up)).unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(g.chat("from-vault", false).await.status(), 200);
+    assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer org-secret", "what is on the server wins");
 }
 
 /// The text of an answer in OpenAI's protocol, streamed or not.
