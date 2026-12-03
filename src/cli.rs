@@ -12,6 +12,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use crate::{
     browser,
     people::{self, Role},
+    report::{self, Filter, UsageRow},
     server, settings, sign_in,
     store::Store,
 };
@@ -261,7 +262,7 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
         }
         Command::Usage { by, days, json } => {
             let by = by.to_possible_value().expect("every grouping has a name").get_name().to_owned();
-            let rows = store.usage(&by, Utc::now() - TimeDelta::days(days.into()), None).await?;
+            let rows = report::usage(db, &by, &Filter::since(Utc::now() - TimeDelta::days(days.into())), None).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
                 return Ok(());
@@ -271,11 +272,11 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
                 by, "requests", "input", "cached", "output", "cost", "seat value", "unpriced"
             );
             let usd = |nano: i64| format!("${:.4}", nano as f64 / 1e9);
-            for r in rows {
+            for UsageRow { name, metrics: m } in rows {
                 println!(
                     "{:<36} {:>9} {:>12} {:>12} {:>12} {:>12} {:>12} {:>9}",
-                    r.name, r.requests, r.input_tokens, r.cached_tokens, r.output_tokens,
-                    usd(r.cost_nanousd), usd(r.seat_value_nanousd), r.unpriced
+                    name, m.requests, m.input_tokens, m.cache_read_tokens + m.cache_write_tokens, m.output_tokens,
+                    usd(m.cost_nanousd), usd(m.seat_value_nanousd), m.unpriced
                 );
             }
         }

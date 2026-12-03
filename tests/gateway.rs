@@ -421,8 +421,27 @@ async fn the_console_sets_up_and_respects_roles() {
     let from = "2020-01-01T00:00:00Z";
     let by_user = anna.get(&format!("usage?by=user&from={from}")).await;
     assert_eq!((by_user.as_array().unwrap().len(), &by_user[0]["name"]), (1, &json!("anna@example.com")));
-    let days = anna.get(&format!("days?from={from}&zone=Europe/Budapest")).await;
-    assert_eq!(days.as_array().unwrap().last().unwrap()["requests"], 2);
+    for step in ["hour", "day", "week", "month"] {
+        let trend = anna.get(&format!("trend?by=provider&step={step}&zone=Europe/Budapest&from={from}")).await;
+        assert_eq!((&trend[0]["name"], &trend[0]["requests"]), (&json!("gpu1"), &json!(2)));
+    }
+    // Filters combine, and a repeated one matches any of its values.
+    for (filter, found) in [
+        ("user=anna@example.com&user=boss@example.com", 3),
+        ("user=boss@example.com&search=GPU1", 1),
+        ("provider=gpu1&model=m&target=gpu1/m&project=web&project=(none)&tag=(none)&billing=metered&outcome=ok", 3),
+        ("min_tokens=1100&min_duration=0&sort=-duration_ms", 3),
+        ("min_tokens=1101", 0),
+        ("min_cost=999000000000", 0),
+        ("to=2020-01-01T00:00:00Z", 0),
+        ("sort=email&limit=2&offset=2", 1),
+    ] {
+        assert_eq!(admin.get(&format!("requests?{filter}")).await.as_array().unwrap().len(), found, "{filter}");
+    }
+    assert_eq!(admin.get("requests?sort=-email").await[0]["email"], "boss@example.com");
+    assert_eq!(admin.send("GET", "requests?sort=id;drop", Value::Null).await.0, 400);
+    assert_eq!(anna.send("PUT", "preferences", json!({"theme": "dark"})).await.0, 200);
+    assert_eq!(anna.get("me").await["preferences"], json!({"theme": "dark"}));
     let boss_prefix = &boss_key["key"].as_str().unwrap()[..11];
     assert_eq!(anna.send("DELETE", &format!("keys/{boss_prefix}"), Value::Null).await.0, 400, "not her key");
 

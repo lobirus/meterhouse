@@ -1,7 +1,9 @@
 ALTER TABLE users
     ADD COLUMN role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
     ADD COLUMN password_hash TEXT,
-    ADD COLUMN disabled_at TIMESTAMPTZ;
+    ADD COLUMN disabled_at TIMESTAMPTZ,
+    -- How this person arranged the console: columns, saved views and so on.
+    ADD COLUMN preferences JSONB NOT NULL DEFAULT '{}';
 
 CREATE TABLE sessions (
     hash       BYTEA PRIMARY KEY,

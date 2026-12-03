@@ -5,6 +5,7 @@ mod config;
 mod console;
 mod people;
 mod proxy;
+mod report;
 mod seal;
 mod server;
 mod settings;

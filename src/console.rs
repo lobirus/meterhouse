@@ -8,12 +8,12 @@ use std::{
 use anyhow::anyhow;
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, Query, State},
+    extract::{FromRequestParts, Path, State},
     http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
 };
-use chrono::{DateTime, Utc};
+use axum_extra::extract::Query;
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 use crate::{
     config::{self, Auth, Billing},
     people::{self, Me, Role},
-    server::{App, model_names},
+    report::{self, Filter, Page},
+    server::App,
     settings, sign_in,
 };
 
@@ -96,8 +97,9 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/password", put(password))
+        .route("/api/preferences", put(preferences))
         .route("/api/usage", get(usage))
-        .route("/api/days", get(days))
+        .route("/api/trend", get(trend))
         .route("/api/requests", get(requests))
         .route("/api/models", get(models))
         .route("/api/keys", get(keys).post(create_key))
@@ -151,7 +153,11 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
         None => None,
     };
     let setup = me.is_none() && people::needs_setup(&app.store.pool).await?;
-    Ok(Json(json!({"me": me, "setup": setup, "version": env!("CARGO_PKG_VERSION")})))
+    let preferences = match &me {
+        Some(me) => people::preferences(&app.store.pool, me.id).await?,
+        None => json!({}),
+    };
+    Ok(Json(json!({"me": me, "setup": setup, "preferences": preferences, "version": env!("CARGO_PKG_VERSION")})))
 }
 
 /// Signs someone in by setting the session cookie.
@@ -233,29 +239,55 @@ async fn password(State(app): State<Arc<App>>, me: Me, Json(body): Json<NewPassw
     DONE
 }
 
+async fn preferences(State(app): State<Arc<App>>, me: Me, Json(body): Json<Value>) -> Reply {
+    people::set_preferences(&app.store.pool, me.id, &body).await?;
+    DONE
+}
+
 #[derive(Deserialize)]
-struct Since {
-    from: DateTime<Utc>,
-    #[serde(default)]
+#[serde(default)]
+struct Grouping {
     by: String,
-    #[serde(default)]
+    step: String,
     zone: String,
 }
 
-async fn usage(State(app): State<Arc<App>>, me: Me, Query(q): Query<Since>) -> Reply {
-    Ok(Json(json!(app.store.usage(&q.by, q.from, me.scope()).await?)))
+impl Default for Grouping {
+    fn default() -> Self {
+        Self { by: String::new(), step: "day".into(), zone: "UTC".into() }
+    }
 }
 
-async fn days(State(app): State<Arc<App>>, me: Me, Query(q): Query<Since>) -> Reply {
-    Ok(Json(json!(app.store.days(q.from, &q.zone, me.scope()).await?)))
+async fn usage(State(app): State<Arc<App>>, me: Me, Query(g): Query<Grouping>, Query(f): Query<Filter>) -> Reply {
+    Ok(Json(json!(report::usage(&app.store.pool, &g.by, &f, me.scope()).await?)))
 }
 
-async fn requests(State(app): State<Arc<App>>, me: Me, Query(q): Query<crate::store::RequestFilter>) -> Reply {
-    Ok(Json(json!(app.store.requests(&q, me.scope()).await?)))
+async fn trend(State(app): State<Arc<App>>, me: Me, Query(g): Query<Grouping>, Query(f): Query<Filter>) -> Reply {
+    Ok(Json(json!(report::trend(&app.store.pool, &g.by, &g.step, &g.zone, &f, me.scope()).await?)))
 }
 
+async fn requests(State(app): State<Arc<App>>, me: Me, Query(page): Query<Page>, Query(f): Query<Filter>) -> Reply {
+    Ok(Json(json!(report::requests(&app.store.pool, &f, &page, me.scope()).await?)))
+}
+
+/// Every model people can ask for by its full name, with its price per million tokens if it is known.
 async fn models(State(app): State<Arc<App>>, _: Me) -> Reply {
-    Ok(Json(json!(model_names(&app))))
+    let config = app.config();
+    let usable = config.providers.iter().filter(|(_, p)| p.problem().is_none());
+    let models = usable.flat_map(|(name, provider)| {
+        let (app, config) = (&app, &config);
+        app.models.names(name, provider).into_iter().map(move |model| {
+            let price = app.models.price(config, name, &model).map(|p| p.price);
+            json!({
+                "name": format!("{name}/{model}"),
+                "provider": name,
+                "billing": provider.billing,
+                "input_price": price.map(|p| p.input),
+                "output_price": price.map(|p| p.output),
+            })
+        })
+    });
+    Ok(Json(json!(models.collect::<Vec<_>>())))
 }
 
 async fn keys(State(app): State<Arc<App>>, me: Me) -> Reply {

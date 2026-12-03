@@ -7,6 +7,7 @@ use argon2::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{PgExecutor, PgPool};
 use tokio::task::block_in_place;
 
@@ -168,6 +169,18 @@ pub async fn session(db: &PgPool, token: &str) -> sqlx::Result<Option<Me>> {
     let sql = "SELECT u.id, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL";
     sqlx::query_as(sql).bind(hash(token)).fetch_optional(db).await
+}
+
+pub async fn preferences(db: &PgPool, user: i64) -> sqlx::Result<Value> {
+    sqlx::query_scalar("SELECT preferences FROM users WHERE id = $1").bind(user).fetch_one(db).await
+}
+
+pub async fn set_preferences(db: &PgPool, user: i64, preferences: &Value) -> Result<()> {
+    if !preferences.is_object() || preferences.to_string().len() > 200_000 {
+        bail!("these settings cannot be saved");
+    }
+    sqlx::query("UPDATE users SET preferences = $2 WHERE id = $1").bind(user).bind(preferences).execute(db).await?;
+    Ok(())
 }
 
 pub async fn end_session(db: &PgPool, token: &str) -> sqlx::Result<()> {
