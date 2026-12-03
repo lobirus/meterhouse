@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [src/shared.rs, src/https.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
+    paths: [install/install.sh, src/shared.rs, src/https.rs, Dockerfile, compose.yaml, install/kubernetes.yaml, .github/workflows/containers.yml]
 
 permissions:
   contents: read
@@ -61,6 +61,13 @@ jobs:
           openssl s_client -connect localhost:5001 -servername ai.example.com </dev/null 2>/dev/null | openssl x509 -noout -issuer | grep -i pebble ||
             { docker logs gateway; docker logs pebble | tail -20; exit 1; }
           curl -fsSk --resolve ai.example.com:5001:127.0.0.1 https://ai.example.com:5001/healthz
+      - name: The Ubuntu installer
+        run: |
+          mkdir package && cp install/install.sh install/meterhouse.toml package
+          docker cp gateway:/usr/local/bin/meterhouse package/meterhouse
+          sudo package/install.sh --https ai.example.com </dev/null | tee out.txt
+          grep -q 'https://ai.example.com/setup#' out.txt
+          sudo ss -ltnp | grep ':443 .*meterhouse'
       - name: Kubernetes
         run: |
           kind create cluster --wait 2m
