@@ -14,6 +14,8 @@ interface Preferences {
   theme?: 'light' | 'dark'
   smallMenu?: boolean
   roomy?: boolean
+  /** How wide the panel for details is. */
+  panel?: number
   grids?: Record<string, Arrangement>
   views?: Record<string, View[]>
 }

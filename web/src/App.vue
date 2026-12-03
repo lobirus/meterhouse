@@ -75,14 +75,16 @@ async function signOut() {
       <button type="button" class="fold" :title="small ? 'Show names' : 'Only icons'" @click="state.preferences.smallMenu = !small"><PanelLeft :size="16" /><span>Collapse</span></button>
     </nav>
     <main><RouterView v-if="admin || !$route.meta.admin" /></main>
+    <div id="beside" />
     <Account v-if="account" @close="account = false" />
   </div>
   <p v-if="state.notice" class="notice" role="status">{{ state.notice }}</p>
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template: 48px 1fr / 208px minmax(0, 1fr); min-height: 100vh; }
-.shell.small { grid-template-columns: 53px minmax(0, 1fr); }
+.shell { display: grid; grid-template: 48px 1fr / 208px minmax(0, 1fr) auto; min-height: 100vh; }
+.shell.small { grid-template-columns: 53px minmax(0, 1fr) auto; }
+#beside { position: sticky; z-index: 12; top: 48px; height: calc(100vh - 48px); }
 header { position: sticky; z-index: 15; top: 0; grid-column: 1 / -1; display: grid; grid-template-columns: 208px 1fr auto; align-items: center; padding: 0 12px 0 0; background: var(--bar); color: #fff; border-bottom: 1px solid light-dark(transparent, var(--line)); }
 .brand { display: flex; align-items: center; gap: 9px; padding-left: 15px; color: #fff; font-size: 15px; font-weight: 600; text-decoration: none; }
 .middle { display: flex; padding: 0 20px; }
@@ -104,7 +106,11 @@ nav svg { flex: none; }
 .small nav section + section { padding-top: 14px; border-top: 1px solid var(--line); }
 main { width: 100%; padding: 18px 20px 48px; }
 
+/* Without room for both, the panel covers the page. */
+@media (max-width: 1100px) { #beside { position: fixed; right: 0; } }
 @media (max-width: 860px) {
+  #beside { z-index: 16; top: 0; height: auto; }
+  #beside:not(:empty) { bottom: 0; }
   .shell, .shell.small { display: block; }
   header { grid-template-columns: auto 1fr auto; min-height: 48px; }
   .middle { padding: 0 10px; }

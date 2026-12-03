@@ -25,6 +25,8 @@ const props = defineProps<{
   fields?: Field[]
   selectable?: boolean
   opens?: boolean
+  /** The row whose details are open. */
+  current?: string | number
   /** The page itself filters the rows and keeps the views. */
   outside?: boolean
   /** Just the table. */
@@ -289,7 +291,7 @@ const save = (kind: 'xlsx' | 'csv') => attempt(async () => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="id(row)" :class="{ opens, on: picked.has(id(row)) }" :tabindex="opens ? 0 : undefined" @click="opens && emit('open', row)" @keydown.enter.self="opens && emit('open', row)">
+          <tr v-for="row in rows" :key="id(row)" :class="{ opens, on: picked.has(id(row)) || current === id(row) }" :aria-current="current === id(row) || undefined" :tabindex="opens ? 0 : undefined" @click="opens && emit('open', row)" @keydown.enter.self="opens && emit('open', row)">
             <td v-if="selectable" class="check pinned" style="left: 0" @click.stop><input type="checkbox" :checked="picked.has(id(row))" aria-label="Select" @change="pickOne(id(row))" /></td>
             <td v-for="(c, i) in visible" :key="c.id" :class="{ number: isNumber(c), pinned: own(c.id).pinned, end: !c.title }" :style="pin(i)" :title="c.title ? show(c.type, c.value(row)) : undefined">
               <slot :name="`cell-${c.id}`" :row="row">{{ show(c.type, c.value(row)) }}</slot>

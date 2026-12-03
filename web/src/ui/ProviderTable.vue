@@ -5,8 +5,8 @@ import { label, lastMonth } from '../filters'
 import type { Column } from '../grid'
 import { usageColumns } from '../metrics'
 import { attempt, notify } from '../state'
+import Drawer from './Drawer.vue'
 import Grid from './Grid.vue'
-import Modal from './Modal.vue'
 
 type Row = Provider & { usage?: Named }
 defineProps<{ plain?: boolean }>()
@@ -76,7 +76,7 @@ const remove = (p: Provider) => attempt(async () => {
 </script>
 
 <template>
-  <Grid name="Providers" :columns="plain ? columns.filter((c) => ['title', 'status', 'models', 'order', 'action'].includes(c.id)) : columns" :rows="providers" :id="(p) => p.name" sort="order" :plain="plain" @refresh="attempt(load)">
+  <Grid name="Providers" :columns="plain ? columns.filter((c) => ['title', 'status', 'models', 'order', 'action'].includes(c.id)) : columns" :rows="providers" :id="(p) => p.name" sort="order" :plain="plain" :current="typeof editing === 'object' ? editing.name : undefined" @refresh="attempt(load)">
     <template #cell-title="{ row }">{{ row.title }} <span v-if="!row.built_in" class="faint">{{ row.base_url }}</span></template>
     <template #cell-status="{ row }"><span class="status" :class="status(row)[1]">{{ status(row)[0] }}</span></template>
     <template #cell-action="{ row }">
@@ -85,7 +85,7 @@ const remove = (p: Provider) => attempt(async () => {
     </template>
   </Grid>
 
-  <Modal v-if="editing" :title="editing === 'new' ? 'Add your own server' : editing.title" @close="editing = undefined">
+  <Drawer v-if="editing" :title="editing === 'new' ? 'Add your own server' : editing.title" @close="editing = undefined">
     <form class="form" @submit.prevent="submit">
       <template v-if="editing === 'new'">
         <label class="field">
@@ -121,7 +121,7 @@ const remove = (p: Provider) => attempt(async () => {
         <button v-if="editing === 'new' || !editing.built_in || !['sign-in', 'claude-login'].includes(editing.auth)" class="button main">Save</button>
       </div>
     </form>
-  </Modal>
+  </Drawer>
 </template>
 
 <style scoped>

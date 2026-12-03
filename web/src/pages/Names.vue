@@ -3,8 +3,8 @@ import { ref } from 'vue'
 import { api, safe, type Model, type Route } from '../api'
 import type { Column } from '../grid'
 import { attempt, notify, state } from '../state'
+import Drawer from '../ui/Drawer.vue'
 import Grid from '../ui/Grid.vue'
-import Modal from '../ui/Modal.vue'
 
 const admin = state.me?.role === 'admin'
 const routes = ref<Route[]>()
@@ -55,13 +55,13 @@ const remove = () => attempt(async () => {
     <button v-if="admin" class="button main" @click="edit()">Add a name</button>
   </div>
 
-  <Grid name="Model names" :columns="columns" :rows="routes" :id="(r) => r.name" sort="name" :opens="admin" @open="edit" @refresh="attempt(load)">
+  <Grid name="Model names" :columns="columns" :rows="routes" :id="(r) => r.name" sort="name" :opens="admin" :current="editing ? form.old : undefined" @open="edit" @refresh="attempt(load)">
     <template #cell-name="{ row }"><code>{{ row.name }}</code></template>
     <template #cell-targets="{ row }"><code>{{ row.targets.join(', then ') }}</code></template>
     <template #empty><h2>No names</h2><p>Apps can still ask for every model by its full name.</p></template>
   </Grid>
 
-  <Modal v-if="editing" :title="form.old ? `Edit ${form.old}` : 'Add a name'" @close="editing = false">
+  <Drawer v-if="editing" :title="form.old ? `Edit ${form.old}` : 'Add a name'" @close="editing = false">
     <form class="form" @submit.prevent="save">
       <label class="field"><span>Name</span><input v-model="form.name" placeholder="fast" pattern="[^\/]+" title="Without a slash" required /></label>
       <div class="field">
@@ -75,5 +75,5 @@ const remove = () => attempt(async () => {
         <button class="button main">Save</button>
       </div>
     </form>
-  </Modal>
+  </Drawer>
 </template>

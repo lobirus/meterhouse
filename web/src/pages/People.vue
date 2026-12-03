@@ -7,6 +7,7 @@ import type { Column } from '../grid'
 import { tokens, usageColumns } from '../metrics'
 import { attempt, notify, state } from '../state'
 import Copy from '../ui/Copy.vue'
+import Drawer from '../ui/Drawer.vue'
 import Grid from '../ui/Grid.vue'
 import Modal from '../ui/Modal.vue'
 
@@ -67,7 +68,7 @@ const change = (list: Person[], what: { role?: Person['role']; disabled?: boolea
     <button class="button main" @click="form = { email: '', role: 'user' }">Add a person</button>
   </div>
 
-  <Grid name="People" :columns="columns" :rows="people" :id="(p) => p.id" sort="email" selectable opens @open="openId = $event.id" @refresh="attempt(load)">
+  <Grid name="People" :columns="columns" :rows="people" :id="(p) => p.id" sort="email" selectable opens :current="openId" @open="openId = openId === $event.id ? undefined : $event.id" @refresh="attempt(load)">
     <template #selected="{ rows, clear }">
       <button class="button" @click="change(rows, { disabled: false }).then(clear)">Enable</button>
       <button class="button danger" @click="disabling = rows">Disable</button>
@@ -76,7 +77,7 @@ const change = (list: Person[], what: { role?: Person['role']; disabled?: boolea
     <template #cell-email="{ row }">{{ row.email }}<span v-if="row.id === state.me?.id" class="faint"> (you)</span></template>
   </Grid>
 
-  <Modal v-if="open" side :title="open.email" @close="openId = undefined">
+  <Drawer v-if="open" :title="open.email" @close="openId = undefined">
     <div class="form">
       <p class="status" :class="tone(open)">{{ status(open) }}</p>
       <label class="field"><span>Role</span>
@@ -99,7 +100,7 @@ const change = (list: Person[], what: { role?: Person['role']; disabled?: boolea
         </template>
       </div>
     </div>
-  </Modal>
+  </Drawer>
 
   <Modal v-if="form" title="Add a person" @close="form = undefined">
     <form class="form" @submit.prevent="add">

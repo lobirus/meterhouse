@@ -7,8 +7,8 @@ import { dateTime, exactMoney, number, seconds } from '../format'
 import type { Column } from '../grid'
 import { nothing } from '../metrics'
 import { attempt, state } from '../state'
+import Drawer from '../ui/Drawer.vue'
 import Grid from '../ui/Grid.vue'
-import Modal from '../ui/Modal.vue'
 import Period from '../ui/Period.vue'
 
 const { filters, period, query, fields } = useReport()
@@ -29,7 +29,7 @@ const load = computed(() => {
 
 // New requests appear on their own at the top of the newest.
 const timer = setInterval(() => {
-  if (!live.value || document.hidden || open.value || !period.value.open || grid.value?.page || grid.value?.sort !== '-started_at') return
+  if (!live.value || document.hidden || !period.value.open || grid.value?.page || grid.value?.sort !== '-started_at') return
   Promise.all([grid.value.refresh(true), sumUp()]).catch(() => {})
 }, 5000)
 onUnmounted(() => clearInterval(timer))
@@ -80,34 +80,30 @@ function details(r: Request): [string, [string, string | null | false][]][] {
     ['Time', [['Started', dateTime(r.started_at)], ['First words after', r.first_byte_ms !== null && seconds(r.first_byte_ms)], ['Finished after', seconds(r.duration_ms)]]],
   ]
 }
-const only = (change: Record<string, string>) => {
-  open.value = undefined
-  filters.set(change)
-}
 </script>
 
 <template>
   <div class="head"><h1>Requests</h1><Period /></div>
   <Grid
     ref="grid" name="Requests" :columns="columns" :load="load" :count="usage.requests" :totals="totals" :fields="fields" :id="(r) => r.id"
-    sort="-started_at" opens @open="open = $event" @refresh="attempt(sumUp)"
+    sort="-started_at" opens :current="open?.id" @open="open = open?.id === $event.id ? undefined : $event" @refresh="attempt(sumUp)"
   >
     <template #tools><button type="button" class="button live" :aria-pressed="live" title="Show new requests as they come in" @click="live = !live"><Radio :size="15" />Live</button></template>
     <template #cell-outcome="{ row }"><span class="status" :class="tone(row)">{{ label(row.outcome) }}</span></template>
     <template #empty><h2>No requests</h2><p>Nothing matches this period and these filters.</p></template>
   </Grid>
 
-  <Modal v-if="open" side title="Request" @close="open = undefined">
+  <Drawer v-if="open" title="Request" @close="open = undefined">
     <p class="status" :class="tone(open)">{{ label(open.outcome) }}</p>
     <section v-for="[title, rows] in details(open)" :key="title">
       <h3>{{ title }}</h3>
       <dl><template v-for="[name, value] in rows.filter((r) => r[1])" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></template></dl>
     </section>
     <div class="actions">
-      <button v-if="admin" type="button" class="button" @click="only({ user: open.email })">This person's requests</button>
-      <button type="button" class="button" @click="only({ model: open.model })">Requests to this model</button>
+      <button v-if="admin" type="button" class="button" @click="filters.set({ user: open.email })">This person's requests</button>
+      <button type="button" class="button" @click="filters.set({ model: open.model })">Requests to this model</button>
     </div>
-  </Modal>
+  </Drawer>
 </template>
 
 <style scoped>
