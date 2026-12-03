@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { agents } from '../agents'
 import { api, type Model, type Route } from '../api'
 import { attempt } from '../state'
 import Copy from './Copy.vue'
+import Setup from './Setup.vue'
 
 /** How to use a key that was just created. */
 const props = defineProps<{ secret: string }>()
 const url = location.origin
-const app = ref<'openai' | 'claude' | 'malac'>('openai')
+const app = ref(agents[0]!)
 const models = ref<string[]>([])
 const model = ref('')
 const answer = ref('')
@@ -21,11 +23,7 @@ attempt(async () => {
   model.value = models.value[0] ?? ''
 })
 
-const setup = computed(() => ({
-  openai: `OPENAI_BASE_URL=${url}/v1\nOPENAI_API_KEY=${props.secret}`,
-  claude: `export ANTHROPIC_BASE_URL=${url}\nexport ANTHROPIC_AUTH_TOKEN=${props.secret}\nexport ANTHROPIC_MODEL=${model.value || 'provider/model'}`,
-  malac: `echo ${props.secret} | malac provider add meterhouse --base-url ${url}/v1 --api-key-stdin`,
-})[app.value])
+const setup = computed(() => app.value.setup({ url, key: props.secret, model: model.value || 'provider/model' }))
 
 async function test() {
   busy.value = true
@@ -54,12 +52,8 @@ async function test() {
     </div>
     <div>
       <h3>Connect an app</h3>
-      <div class="tabs">
-        <button type="button" :aria-pressed="app === 'openai'" @click="app = 'openai'">OpenAI apps</button>
-        <button type="button" :aria-pressed="app === 'claude'" @click="app = 'claude'">Claude Code</button>
-        <button type="button" :aria-pressed="app === 'malac'" @click="app = 'malac'">malac</button>
-      </div>
-      <Copy :text="setup" />
+      <select v-model="app" aria-label="App"><option v-for="a in agents" :key="a.id" :value="a">{{ a.title }}</option></select>
+      <Setup :setup="setup" />
     </div>
     <div v-if="models.length">
       <h3>Try it</h3>
@@ -73,7 +67,8 @@ async function test() {
 </template>
 
 <style scoped>
-h3 + *, .tabs + * { margin-top: 8px; }
+h3 + *, select + * { margin-top: 8px; }
+.try select + * { margin: 0; }
 h3 + p { margin: 2px 0 8px; }
 .try { display: flex; gap: 8px; }
 .answer { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--accent-wash); }

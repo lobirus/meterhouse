@@ -54,6 +54,8 @@ meterhouse key create name@example.com --project website
 
 ## Connect
 
+The console shows what to set for Claude Code, Codex, Copilot CLI, Hermes, jcode, malac, Oh My Pi, OpenClaw, OpenCode and Pi, when you create a key and under Subscriptions.
+
 **OpenAI apps.** Set the base URL to `http://localhost:4100/v1` and the API key to the Meterhouse key.
 
 **Claude Code**, with any model Meterhouse can reach:
@@ -64,8 +66,6 @@ export ANTHROPIC_AUTH_TOKEN=mh-...
 export ANTHROPIC_MODEL=gpu1/deepseek-ai/DeepSeek-V4-Flash
 export CLAUDE_CODE_ATTRIBUTION_HEADER=0   # lets on-prem servers reuse their prompt cache
 ```
-
-**malac:** `malac provider add meterhouse --base-url http://localhost:4100/v1 --api-key-stdin`
 
 Models are named `provider/model`. A name that only one provider has works on its own. Add `x-meterhouse-tags: a,b` to a request to tag it.
 
@@ -86,10 +86,12 @@ export ANTHROPIC_CUSTOM_HEADERS="x-meterhouse-key: mh-..."
 
 ```json
 {
-  "providers": {
+  "provider": {
     "opencode-go": {
-      "settings": { "baseURL": "http://localhost:4100/opencode-go/v1" },
-      "headers": { "x-meterhouse-key": "mh-..." }
+      "options": {
+        "baseURL": "http://localhost:4100/opencode-go/v1",
+        "headers": { "x-meterhouse-key": "mh-..." }
+      }
     }
   }
 }
@@ -103,13 +105,13 @@ echo mh-... | malac provider add opencode-go --api-key-stdin \
 malac provider login opencode-go
 ```
 
-**Agents that cannot sign in themselves.** Meterhouse can keep a person's sign-in. Only that person's keys can use it, for models named `opencode-go/...`:
+**OpenCode Go, in agents that cannot sign in themselves,** such as Pi, Hermes, OpenClaw, Codex and Claude Code. Meterhouse keeps the person's sign-in, and only that person's keys can use it. Sign in under Subscriptions in the console, or with a command:
 
 ```sh
 meterhouse login opencode-go --email name@example.com
 ```
 
-Go only accepts coding agents that send a session ID, such as OpenCode, Claude Code, Codex and malac.
+Go only accepts agents that send a session ID. Copilot CLI and jcode do not, so they work with everything else.
 
 Every provider has an address like these, `/<provider>/v1`. It only uses that provider, so models need no prefix there.
 
