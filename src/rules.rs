@@ -72,10 +72,10 @@ pub struct Cache {
     pub embed: String,
     /// How close they have to be. 1 is the same.
     #[serde(default = "close")]
-    pub similar: f32,
+    pub similar: f64,
 }
 
-fn close() -> f32 {
+fn close() -> f64 {
     0.95
 }
 

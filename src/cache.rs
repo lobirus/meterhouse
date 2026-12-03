@@ -100,11 +100,11 @@ impl Cache {
     }
 
     /// The answer to the question that is most like this one, if it is close enough.
-    pub fn similar(&self, meaning: &Meaning, close: f32) -> Option<Answer> {
+    pub fn similar(&self, meaning: &Meaning, close: f64) -> Option<Answer> {
         let state = self.0.lock().unwrap();
         let good = state.answers.values().filter(|(until, _)| *until > Instant::now());
         let all = good.filter_map(|(_, answer)| Some((answer.meaning.as_ref()?.like(meaning), answer)));
-        all.filter(|(like, _)| *like >= close).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, answer)| answer.clone())
+        all.filter(|(like, _)| f64::from(*like) >= close).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, answer)| answer.clone())
     }
 
     pub fn put(&self, key: Vec<u8>, answer: Answer, keep: Duration) {

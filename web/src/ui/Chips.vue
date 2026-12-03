@@ -51,6 +51,7 @@ function key(e: KeyboardEvent) {
 .chips:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 4px 1px 8px; border-radius: var(--radius); background: var(--accent-wash); overflow-wrap: anywhere; }
 .chip button { display: grid; padding: 3px; border: 0; background: none; color: var(--ink-3); cursor: pointer; }
+fieldset:disabled .chip button { display: none; }
 input:not([type='checkbox']) { flex: 1; width: 60px; min-width: 60px; min-height: 24px; padding: 0 6px; border: 0; outline: none; }
 ul { position: absolute; z-index: 5; inset: calc(100% + 4px) 0 auto; max-height: 240px; padding: 4px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 li { padding: 5px 8px; border-radius: var(--radius); cursor: pointer; overflow-wrap: anywhere; }
