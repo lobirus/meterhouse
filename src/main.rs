@@ -1,3 +1,4 @@
+mod browser;
 mod catalog;
 mod config;
 mod proxy;

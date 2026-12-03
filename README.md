@@ -60,7 +60,7 @@ export ANTHROPIC_BASE_URL=http://localhost:4100
 export ANTHROPIC_CUSTOM_HEADERS="x-meterhouse-key: mh-..."
 ```
 
-**OpenCode Go.** Sign in once. Open the link it prints in the browser where you use OpenCode, pick the team that has Go, and approve:
+**OpenCode Go.** Sign in once. It asks which browser and profile to open, or you can copy the link. Pick the team that has Go and approve:
 
 ```sh
 meterhouse login opencode-go --email name@example.com

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{config::Auth, server::App};
+use crate::{browser, config::Auth, server::App};
 
 /// The name people see when they approve the sign-in.
 const CLIENT: &str = "meterhouse";
@@ -85,8 +85,9 @@ pub async fn login(http: &reqwest::Client, db: &PgPool, base: &str, user: i64, p
     if link.origin() != site.origin() {
         bail!("the sign-in link leads to another site: {link}");
     }
-    // Opening a browser here could pick one that is signed in to another account.
     println!("Open this link in the browser where you use this account, and approve code {}:\n{link}", code.user_code);
+    browser::offer(link.as_str())?;
+    println!("Waiting for your approval...");
 
     let grant = json!({"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": code.device_code});
     let mut wait = Duration::from_secs(code.interval);
