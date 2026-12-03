@@ -32,8 +32,11 @@ export async function loadMe() {
 // Preferences follow people to other computers, so they are kept on the server.
 let saved = '{}'
 let saving = 0
+const root = document.documentElement.dataset
+// Kept in this browser too, so a page does not start in the other theme.
+root.theme = localStorage.theme ?? ''
 watch(() => state.preferences, (preferences) => {
-  document.documentElement.style.colorScheme = preferences.theme ?? ''
+  root.theme = localStorage.theme = preferences.theme ?? ''
   clearTimeout(saving)
   saving = window.setTimeout(save, 800)
 }, { deep: true })

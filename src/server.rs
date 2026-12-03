@@ -144,9 +144,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/models", get(models))
         // Claude Code checks this before its first request.
         .route("/api/hello", head(|| async {}));
+    // Agents that use both protocols have one address for a provider. Only OpenAI's part of it ends in /v1.
+    let without_v1 = Router::new()
+        .route("/chat/completions", api(Api::Chat))
+        .route("/responses", api(Api::Responses))
+        .route("/embeddings", api(Api::Embeddings))
+        .route("/models", get(models));
     apis.clone()
         // Each provider also has an address of its own, for coding agents that sign in to it themselves.
-        .nest("/{provider}", apis)
+        .nest("/{provider}", apis.merge(without_v1))
         .route("/healthz", get(health))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .merge(console::router())

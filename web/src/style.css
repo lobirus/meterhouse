@@ -34,6 +34,9 @@
   background: var(--page);
   -webkit-font-smoothing: antialiased;
 }
+/* As rules, because the build replaces light-dark() with something an inline style cannot change. */
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
