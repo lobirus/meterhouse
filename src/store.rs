@@ -7,7 +7,8 @@ use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use rand::Rng;
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use serde::Deserialize;
+use sqlx::{PgExecutor, PgPool, postgres::PgPoolOptions};
 use tokio::{sync::mpsc, task::JoinHandle};
 
 use crate::{
@@ -42,10 +43,23 @@ pub struct Caller {
 pub struct KeyRow {
     pub prefix: String,
     pub email: String,
+    pub title: Option<String>,
     pub project: Option<String>,
+    pub manages: bool,
     pub created_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct KeySettings {
+    pub title: Option<String>,
+    pub project: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Also works for the console's API, as the person it belongs to.
+    pub manages: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +90,8 @@ pub struct Record {
     pub cached: bool,
     /// For rules that keep the text.
     pub kept: Option<Kept>,
+    /// The `traceparent` the client sent.
+    pub trace: Option<String>,
     pub first_byte_ms: Option<i32>,
     pub duration_ms: i32,
 }
@@ -96,6 +112,13 @@ pub fn random_text() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     let mut rng = rand::rng();
     (0..40).map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char).collect()
+}
+
+/// Finds or creates a project.
+async fn project(db: impl PgExecutor<'_>, name: Option<&str>) -> sqlx::Result<Option<i64>> {
+    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else { return Ok(None) };
+    let sql = "INSERT INTO projects (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id";
+    sqlx::query_scalar(sql).bind(name).fetch_one(db).await.map(Some)
 }
 
 impl Store {
@@ -119,7 +142,7 @@ impl Store {
             "SELECT k.id AS key_id, k.user_id, u.team_id, k.project_id, k.prefix AS key, u.email, t.name AS team, p.name AS project
              FROM api_keys k JOIN users u ON u.id = k.user_id
              LEFT JOIN teams t ON t.id = u.team_id LEFT JOIN projects p ON p.id = k.project_id
-             WHERE k.hash = $1 AND k.revoked_at IS NULL AND u.disabled_at IS NULL",
+             WHERE k.hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL",
         )
         .bind(hash(key))
         .fetch_optional(&self.pool)
@@ -142,36 +165,54 @@ impl Store {
     }
 
     /// Returns the full key. It cannot be shown again.
-    pub async fn create_key(&self, email: &str, project: Option<&str>) -> Result<String> {
+    pub async fn create_key(&self, email: &str, settings: &KeySettings) -> Result<String> {
         let key = format!("{KEY_PREFIX}{}", random_text());
         let mut tx = self.pool.begin().await?;
         let user = people::add(&mut *tx, email).await?;
-        let project: Option<i64> = match project.map(str::trim).filter(|p| !p.is_empty()) {
-            Some(name) => Some(
-                sqlx::query_scalar(
-                    "INSERT INTO projects (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id",
-                )
-                .bind(name)
-                .fetch_one(&mut *tx)
-                .await?,
-            ),
-            None => None,
-        };
-        sqlx::query("INSERT INTO api_keys (prefix, hash, user_id, project_id) VALUES ($1, $2, $3, $4)")
+        let project = project(&mut *tx, settings.project.as_deref()).await?;
+        let sql = "INSERT INTO api_keys (prefix, hash, user_id, project_id, title, expires_at, manages)
+                   VALUES ($1, $2, $3, $4, NULLIF(trim($5), ''), $6, $7)";
+        sqlx::query(sql)
             .bind(&key[..11])
             .bind(hash(&key))
             .bind(user)
             .bind(project)
+            .bind(&settings.title)
+            .bind(settings.expires_at)
+            .bind(settings.manages)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
         Ok(key)
     }
 
+    pub async fn change_key(&self, prefix: &str, scope: Scope, settings: &KeySettings) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let project = project(&mut *tx, settings.project.as_deref()).await?;
+        let sql = "UPDATE api_keys k SET title = NULLIF(trim($4), ''), project_id = $5, expires_at = $6, manages = $7 FROM users u
+                   WHERE u.id = k.user_id AND k.prefix = $1 AND k.revoked_at IS NULL
+                     AND ($2 IS NULL OR k.user_id = $2) AND ($3 IS NULL OR u.team_id = $3)";
+        let done = sqlx::query(sql)
+            .bind(prefix)
+            .bind(scope.user)
+            .bind(scope.team)
+            .bind(&settings.title)
+            .bind(project)
+            .bind(settings.expires_at)
+            .bind(settings.manages)
+            .execute(&mut *tx)
+            .await?;
+        if done.rows_affected() == 0 {
+            bail!("no active key starts with {prefix:?}");
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The keys someone may see.
     pub async fn keys(&self, scope: Scope) -> sqlx::Result<Vec<KeyRow>> {
         sqlx::query_as(
-            "SELECT k.prefix, u.email, p.name AS project, k.created_at, k.revoked_at,
+            "SELECT k.prefix, u.email, k.title, p.name AS project, k.manages, k.created_at, k.expires_at, k.revoked_at,
                 (SELECT max(r.started_at) FROM requests r WHERE r.user_id = k.user_id AND r.key_id = k.id) AS last_used_at
              FROM api_keys k JOIN users u ON u.id = k.user_id LEFT JOIN projects p ON p.id = k.project_id
              WHERE ($1 IS NULL OR k.user_id = $1) AND ($2 IS NULL OR u.team_id = $2) ORDER BY k.id",

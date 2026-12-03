@@ -2,11 +2,12 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use sqlx::types::Json;
 
 use crate::{
     config::{Config, Files, Saved, SavedProvider},
+    options::SAVED,
     routing::Route,
     rules::Rule,
     store::Store,
@@ -31,7 +32,34 @@ pub async fn load(store: &Store) -> Result<Saved> {
     let routes = routes.into_iter().map(|(name, route)| (name, route.0));
     let rules: Vec<(i64, Json<Rule>)> = sqlx::query_as("SELECT id, value FROM rules ORDER BY id").fetch_all(&store.pool).await?;
     let rules = rules.into_iter().map(|(id, rule)| Rule { id: Some(id), ..rule.0 });
-    Ok(Saved { providers: providers.collect(), routes: routes.collect(), rules: rules.collect() })
+    let sections: Vec<(String, Vec<u8>)> = sqlx::query_as("SELECT name, value FROM saved_settings").fetch_all(&store.pool).await?;
+    let mut options = toml::Table::new();
+    for (name, value) in sections {
+        match store.seal.open(&value).and_then(|text| Ok(toml::from_str::<toml::Table>(&text)?)) {
+            Ok(section) => _ = options.insert(name, section.into()),
+            Err(error) => tracing::error!(section = name, %error, "cannot use saved settings"),
+        }
+    }
+    Ok(Saved { providers: providers.collect(), routes: routes.collect(), rules: rules.collect(), options })
+}
+
+/// Changes some settings of a section. An empty text goes back to the default.
+pub async fn set_options(store: &Store, path: &Path, name: &str, mut changes: toml::Table) -> Result<()> {
+    let files = Files::read(path)?;
+    let mut saved = load(store).await?;
+    // What cannot be shown comes back as it was.
+    changes.retain(|_, value| value.as_str() != Some(SAVED));
+    if let Some(fixed) = files.config(&saved)?.file_options.get(name).and_then(|s| s.as_table()?.keys().find(|k| changes.contains_key(*k)).cloned()) {
+        bail!("{fixed} is set in {}. Change it there", path.display());
+    }
+    let section = saved.options.entry(name).or_insert_with(|| toml::Table::new().into()).as_table_mut().context("not a section")?;
+    section.extend(changes);
+    section.retain(|_, value| value.as_str() != Some(""));
+    let text = toml::to_string(section)?;
+    files.config(&saved)?;
+    let sql = "INSERT INTO saved_settings (name, value) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET value = excluded.value";
+    sqlx::query(sql).bind(name).bind(store.seal.close(&text)).execute(&store.pool).await?;
+    Ok(())
 }
 
 pub async fn config(store: &Store, path: &Path) -> Result<Config> {

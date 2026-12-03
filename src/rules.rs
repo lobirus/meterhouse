@@ -107,7 +107,7 @@ pub enum Per {
 }
 
 impl Per {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Per::Minute => "minute",
             Per::Hour => "hour",
@@ -245,6 +245,12 @@ impl Rule {
         }
     }
 
+    /// The same for as long as the rule counts the same things.
+    pub fn identity(&self) -> String {
+        let What::Limit(l) = &self.what else { return String::new() };
+        format!("{:?} {:?} {:?} {:?} {:?}", self.who, self.models, l.measure, l.per, l.each)
+    }
+
     /// Who used how much in the current minute, day and so on, the highest first.
     pub async fn used(&self, db: &PgPool, zone: &str, only: Option<&str>) -> sqlx::Result<Vec<Used>> {
         let What::Limit(limit) = &self.what else { return Ok(vec![]) };
@@ -321,13 +327,7 @@ pub struct Reached {
     pub wait: i64,
 }
 
-/// The same for as long as a rule counts the same things.
-fn identity(rule: &Rule) -> String {
-    let What::Limit(l) = &rule.what else { return String::new() };
-    format!("{:?} {:?} {:?} {:?} {:?}", rule.who, rule.models, l.measure, l.per, l.each)
-}
-
-fn amount(limit: &Limit) -> String {
+pub fn amount(limit: &Limit) -> String {
     match limit.measure {
         Measure::Cost => format!("${} per {}", limit.amount, limit.per.name()),
         Measure::Tokens => format!("{} tokens per {}", limit.amount, limit.per.name()),
@@ -375,7 +375,7 @@ impl Meters {
             if limit.then == Then::Warn || !rule.covers(requested, target) {
                 continue;
             }
-            let key = (identity(rule), limit.each.of(caller));
+            let key = (rule.identity(), limit.each.of(caller));
             let (used, resets) = self.read(db, zone, rule, limit, &key).await?;
             if used >= limit.amount {
                 let name = if rule.title.is_empty() { String::new() } else { format!(" ({})", rule.title) };
@@ -395,7 +395,7 @@ impl Meters {
         let mut keys = vec![];
         for rule in rules.iter().filter(|r| r.covers(requested, target)) {
             let What::Limit(limit) = &rule.what else { continue };
-            let key = (identity(rule), limit.each.of(caller));
+            let key = (rule.identity(), limit.each.of(caller));
             if let Some(meter) = meters.get_mut(&key).filter(|_| !keys.contains(&key)) {
                 meter.running += 1;
                 keys.push(key);
@@ -411,7 +411,7 @@ impl Meters {
         let mut done = vec![];
         for rule in rules.iter().filter(|r| r.covers(&record.requested_model, &target)) {
             let What::Limit(limit) = &rule.what else { continue };
-            let key = (identity(rule), limit.each.of(&record.caller));
+            let key = (rule.identity(), limit.each.of(&record.caller));
             let Some(meter) = meters.get_mut(&key).filter(|_| !done.contains(&key)) else { continue };
             meter.new += match limit.measure {
                 Measure::Cost if record.billing == Billing::Metered => record.cost_nanousd.unwrap_or(0) as f64 / 1e9,

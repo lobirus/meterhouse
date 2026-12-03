@@ -22,9 +22,21 @@ CREATE TABLE rules (
 
 -- What was already announced, so that nobody hears the same thing twice.
 CREATE TABLE notices (
-    name TEXT PRIMARY KEY,
-    at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    name  TEXT PRIMARY KEY,
+    until TIMESTAMPTZ NOT NULL
 );
+
+-- Email, single sign-on, alerts and so on. See src/options.rs. Sealed, because some of it is secret.
+CREATE TABLE saved_settings (
+    name  TEXT PRIMARY KEY,
+    value BYTEA NOT NULL
+);
+
+ALTER TABLE api_keys
+    ADD COLUMN title      TEXT,
+    ADD COLUMN expires_at TIMESTAMPTZ,
+    -- Also works for the console's API, as the person it belongs to.
+    ADD COLUMN manages    BOOLEAN NOT NULL DEFAULT false;
 
 -- A model name can do more than list its targets. See src/routing.rs.
 ALTER TABLE saved_routes ADD COLUMN value JSONB;

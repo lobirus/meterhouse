@@ -21,14 +21,16 @@ interface Preferences {
 }
 
 export const state = reactive({
-  me: null as Me | null, setup: false, version: '', loaded: false, notice: '', preferences: {} as Preferences,
+  me: null as Me | null, setup: false, version: '', loaded: false,
+  /** What the button for single sign-on says, if there is one. */
+  sso: null as string | null, passwords: true, email: false, notice: '', preferences: {} as Preferences,
 })
 
 /** Whether the person has one of these roles. */
 export const is = (...roles: Role[]) => !!state.me && roles.includes(state.me.role)
 
 export async function loadMe() {
-  Object.assign(state, await api<Pick<typeof state, 'me' | 'setup' | 'version' | 'preferences'>>('me'), { loaded: true })
+  Object.assign(state, await api<Pick<typeof state, 'me' | 'setup' | 'version' | 'preferences' | 'sso' | 'passwords' | 'email'>>('me'), { loaded: true })
   saved = JSON.stringify(state.preferences)
 }
 

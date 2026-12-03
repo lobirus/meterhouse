@@ -31,6 +31,8 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 axum-extra = { version = "0.12.6", features = ["query"] }
+base64 = "0.22"
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "hostname"] }
 
 [profile.release]
 lto = "thin"

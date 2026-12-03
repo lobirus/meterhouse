@@ -22,7 +22,7 @@ const roles: [Person['role'], string][] = [
   ['user', 'Sees their own keys and usage'], ['manager', 'Sees the usage of their team and can limit it'],
   ['viewer', 'Sees everything and changes nothing'], ['admin', 'Sees and changes everything'],
 ]
-const link = ref<{ email: string; url: string }>()
+const link = ref<{ email: string; url: string; sent: boolean }>()
 const openId = ref<number>()
 const open = computed(() => people.value?.find((p) => p.id === openId.value))
 const disabling = ref<Row[]>([])
@@ -46,18 +46,18 @@ const columns: Column<Row>[] = [
   { id: 'created_at', title: 'Added', type: 'date', value: (p) => p.created_at, width: 170, hidden: true },
 ]
 
-const show = (email: string, path: string) => (link.value = { email, url: location.origin + path })
+const show = (email: string, made: { link: string; sent: boolean }) => (link.value = { email, url: location.origin + made.link, sent: made.sent })
 const add = () => attempt(async () => {
   const { email, role, team } = form.value!
   if (people.value!.some((p) => p.email === email.trim().toLowerCase())) throw new Error('That person is already here')
-  show(email, (await api<{ link: string }>('people', 'POST', { email, role, team })).link)
+  show(email, await api('people', 'POST', { email, role, team }))
   form.value = undefined
   await load()
 })
 const newLink = (p: Person) => attempt(async () => {
-  const { link } = await api<{ link: string }>(`people/${p.id}/link`, 'POST')
+  const made = await api<{ link: string; sent: boolean }>(`people/${p.id}/link`, 'POST')
   openId.value = undefined
-  show(p.email, link)
+  show(p.email, made)
 })
 /** Your own role stays as it is, so there is always an administrator left. */
 const change = (list: Person[], what: { role?: Person['role']; disabled?: boolean; team?: string }) => attempt(async () => {
@@ -125,9 +125,11 @@ const change = (list: Person[], what: { role?: Person['role']; disabled?: boolea
     </form>
   </Modal>
 
-  <Modal v-if="link" title="Send this link" @close="link = undefined">
+  <Modal v-if="link" :title="link.sent ? 'Invitation sent' : 'Send this link'" @close="link = undefined">
     <div class="form">
-      <p>{{ link.email }} can choose a password with it. It works once, for 7 days.</p>
+      <p v-if="!state.passwords">{{ link.email }} can sign in here with their company account.</p>
+      <p v-else-if="link.sent">{{ link.email }} got this link by email. It works once, for 7 days.</p>
+      <p v-else>{{ link.email }} can choose a password with it. It works once, for 7 days.</p>
       <Copy :text="link.url" label="Copy link" />
     </div>
   </Modal>

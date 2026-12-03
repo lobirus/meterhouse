@@ -28,6 +28,7 @@ use crate::{
     rules::Meters,
     settings,
     store::{Caller, KEY_PREFIX, Record, Store},
+    telemetry::Telemetry,
 };
 
 pub struct App {
@@ -41,6 +42,7 @@ pub struct App {
     pub health: Health,
     pub meters: Arc<Meters>,
     pub cache: Cache,
+    pub telemetry: Telemetry,
     pub http: reqwest::Client,
     /// Failed console sign-ins by email.
     pub failures: Mutex<HashMap<String, (u32, Instant)>>,
@@ -49,7 +51,7 @@ pub struct App {
 }
 
 impl App {
-    pub async fn new(files: Files, store: Store, records: mpsc::Sender<Record>) -> Result<Self> {
+    pub async fn new(files: Files, store: Store, records: mpsc::Sender<Record>, telemetry: Telemetry) -> Result<Self> {
         let saved = settings::load(&store).await?;
         Ok(Self {
             config: RwLock::new(Arc::new(files.config(&saved)?)),
@@ -61,6 +63,7 @@ impl App {
             health: Health::default(),
             meters: Arc::default(),
             cache: Cache::default(),
+            telemetry,
             http: http_client()?,
             failures: Mutex::default(),
             sign_ins: Mutex::default(),

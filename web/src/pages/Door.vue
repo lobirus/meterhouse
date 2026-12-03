@@ -6,16 +6,22 @@ import Copy from '../ui/Copy.vue'
 
 const emit = defineEmits<{ entered: [path: string] }>()
 const token = location.hash.slice(1)
-const mode = ref(token && location.pathname === '/setup' ? 'setup' : token && location.pathname === '/join' ? 'join' : state.setup ? 'find' : 'login')
+const mode = ref<'setup' | 'join' | 'find' | 'login' | 'forgot' | 'sent'>(token && location.pathname === '/setup' ? 'setup' : token && location.pathname === '/join' ? 'join' : state.setup ? 'find' : 'login')
 const email = ref('')
 const password = ref('')
-const problem = ref('')
+const problem = ref(new URLSearchParams(location.search).get('problem') ?? '')
+if (problem.value) history.replaceState(null, '', location.pathname)
 const busy = ref(false)
 
 async function submit() {
   busy.value = true
   problem.value = ''
   try {
+    if (mode.value === 'forgot') {
+      await api('forgot', 'POST', { email: email.value })
+      mode.value = 'sent'
+      return (busy.value = false)
+    }
     const body = { token, email: email.value, password: password.value }
     await api(mode.value === 'login' ? 'login' : 'accept', 'POST', body)
     const back = location.pathname + location.search
@@ -40,26 +46,36 @@ async function submit() {
       <Copy text="docker compose exec meterhouse meterhouse setup" />
     </template>
 
+    <template v-else-if="mode === 'sent'">
+      <h1>Look at your email</h1>
+      <p class="quiet">If {{ email }} has an account here, a link for a new password is on its way.</p>
+      <button type="button" class="button" @click="mode = 'login'">Back</button>
+    </template>
+
     <form v-else class="form" @submit.prevent="submit">
       <div>
-        <h1>{{ { setup: 'Set up Meterhouse', join: 'Choose a password', login: 'Sign in' }[mode] }}</h1>
+        <h1>{{ { setup: 'Set up Meterhouse', join: 'Choose a password', login: 'Sign in', forgot: 'Get a new password' }[mode] }}</h1>
         <p v-if="mode === 'setup'" class="quiet">You will be the administrator. Connecting models comes next.</p>
       </div>
+      <a v-if="mode === 'login' && state.sso" class="button" :class="{ main: !state.passwords }" href="/api/sso">Continue with {{ state.sso }}</a>
+      <template v-if="mode !== 'login' || state.passwords">
       <label v-if="mode !== 'join'" class="field">
         <span>Email</span>
         <input v-model="email" type="email" autocomplete="username" required autofocus />
       </label>
-      <label class="field">
+      <label v-if="mode !== 'forgot'" class="field">
         <span>Password</span>
         <input v-model="password" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :minlength="mode === 'login' ? 1 : 10" required />
         <small v-if="mode !== 'login'">At least 10 characters</small>
+        <small v-else-if="state.email"><button type="button" class="link" @click="mode = 'forgot'">Forgot your password?</button></small>
         <small v-else>Forgot it? An administrator can send you a new link.</small>
       </label>
+      </template>
       <p v-if="problem" class="error" role="alert">
         {{ problem }}
         <button v-if="mode !== 'login' && !state.setup" type="button" class="link" @click="mode = 'login'">Sign in instead</button>
       </p>
-      <button class="button main" :disabled="busy">{{ mode === 'login' ? 'Sign in' : 'Continue' }}</button>
+      <button v-if="mode !== 'login' || state.passwords" class="button main" :disabled="busy">{{ mode === 'login' ? 'Sign in' : 'Continue' }}</button>
     </form>
   </main>
 </template>

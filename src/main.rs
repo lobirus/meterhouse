@@ -6,6 +6,8 @@ mod cli;
 mod config;
 mod console;
 mod guard;
+mod notify;
+mod options;
 mod people;
 mod proxy;
 mod report;
@@ -16,7 +18,9 @@ mod server;
 mod settings;
 mod sign_in;
 mod sse;
+mod sso;
 mod store;
+mod telemetry;
 mod translate;
 mod usage;
 
@@ -44,7 +48,8 @@ async fn serve(files: Files, store: impl AsyncFnOnce() -> Result<Store>) -> Resu
 
     let store = store().await?;
     let (records, writer) = store.writer();
-    let app = Arc::new(App::new(files, store, records).await?);
+    let (telemetry, traces) = telemetry::Telemetry::new();
+    let app = Arc::new(App::new(files, store, records, telemetry).await?);
     let config = app.config();
     let listener = tokio::net::TcpListener::bind(&config.listen)
         .await
@@ -58,7 +63,7 @@ async fn serve(files: Files, store: impl AsyncFnOnce() -> Result<Store>) -> Resu
     let (ready, models_ready) = tokio::sync::oneshot::channel();
     let background = tokio::spawn({
         let app = app.clone();
-        async move { tokio::join!(ModelList::refresh_forever(&app, ready), app.reload_forever()) }
+        async move { tokio::join!(ModelList::refresh_forever(&app, ready), app.reload_forever(), notify::watch_forever(&app), telemetry::export_forever(&app, traces)) }
     });
     // Early requests wait for the model lists, but one unreachable provider cannot hold up the rest.
     let _ = tokio::time::timeout(Duration::from_secs(5), models_ready).await;

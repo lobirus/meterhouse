@@ -2,8 +2,8 @@ export type Role = 'admin' | 'viewer' | 'manager' | 'user'
 export interface Me { id: number; email: string; role: Role; team: string | null }
 export interface Person extends Me { created_at: string; disabled_at: string | null; joined: boolean; keys: number }
 export interface Key {
-  prefix: string; email: string; project: string | null
-  created_at: string; revoked_at: string | null; last_used_at: string | null
+  prefix: string; email: string; title: string | null; project: string | null; manages: boolean
+  created_at: string; expires_at: string | null; revoked_at: string | null; last_used_at: string | null
 }
 export interface Usage {
   requests: number; errors: number; input_tokens: number; cache_read_tokens: number; cache_write_tokens: number

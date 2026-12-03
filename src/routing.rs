@@ -110,10 +110,11 @@ impl Health {
         self.0.lock().unwrap().get(target).and_then(|s| s.first_byte_ms).unwrap_or(0.0)
     }
 
-    /// Targets that keep failing.
+    /// Targets that kept failing in the last minutes.
     pub fn failing(&self) -> Vec<Target> {
         let states = self.0.lock().unwrap();
-        states.iter().filter(|(_, s)| s.failures >= FAILURES).map(|(t, _)| t.clone()).collect()
+        let lately = |s: &State| s.rest_until.is_some_and(|until| until.elapsed() < Duration::from_secs(300));
+        states.iter().filter(|(_, s)| lately(s)).map(|(t, _)| t.clone()).collect()
     }
 }
 

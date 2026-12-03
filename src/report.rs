@@ -168,6 +168,10 @@ impl Filter {
         Self { from: Some(from), ..Self::default() }
     }
 
+    pub fn between(from: DateTime<Utc>, to: DateTime<Utc>) -> Self {
+        Self { to: Some(to), ..Self::since(from) }
+    }
+
     fn apply<'a>(&'a self, q: &mut QueryBuilder<'a, Postgres>, scope: Scope) {
         q.push(" WHERE true");
         if let Some(user) = scope.user {

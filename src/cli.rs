@@ -10,12 +10,12 @@ use chrono::{TimeDelta, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    browser,
+    browser, options,
     people::{self, Role, Scope},
     report::{self, Filter, UsageRow},
     routing::{self, Pick},
     server, settings, sign_in,
-    store::Store,
+    store::{KeySettings, Store},
 };
 
 /// Self-hosted AI gateway.
@@ -47,6 +47,9 @@ pub enum Command {
     /// Name the models people can ask for
     #[command(subcommand)]
     Route(Route),
+    /// Set up email, single sign-on, alerts and so on
+    #[command(subcommand)]
+    Settings(Settings),
     /// Use your own subscription by signing in to a provider in your browser
     Login(Login),
     /// End a sign-in
@@ -88,7 +91,15 @@ pub enum Key {
     Create {
         email: String,
         #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
         project: Option<String>,
+        /// Stops working after this many days
+        #[arg(long)]
+        days: Option<i64>,
+        /// Also works for the console's API, as this person
+        #[arg(long)]
+        manages: bool,
     },
     List,
     /// Revoke a key by the first characters shown in the list
@@ -142,6 +153,19 @@ pub enum Route {
         timeout: Option<u64>,
     },
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum Settings {
+    List,
+    /// For example: settings set email smtp=smtp.example.com:587 from=ai@example.com
+    Set {
+        /// general, email, sso, alerts or export
+        section: String,
+        /// Nothing after the = goes back to the default
+        #[arg(required = true, value_name = "NAME=VALUE")]
+        values: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -217,15 +241,18 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
         Command::User(User::Enable { email }) => {
             people::set_disabled(db, store.person(Some(&email)).await?.0, false).await?
         }
-        Command::Key(Key::Create { email, project }) => {
-            println!("{}", store.create_key(&email, project.as_deref()).await?);
+        Command::Key(Key::Create { email, title, project, days, manages }) => {
+            let expires_at = days.map(|days| Utc::now() + TimeDelta::days(days));
+            println!("{}", store.create_key(&email, &KeySettings { title, project, expires_at, manages }).await?);
             eprintln!("Save this key now. It cannot be shown again.");
         }
         Command::Key(Key::List) => {
             for k in store.keys(Scope::default()).await? {
-                let state = match k.revoked_at {
-                    Some(at) => format!("revoked {}", at.format("%Y-%m-%d")),
-                    None => "active".into(),
+                let state = match (k.revoked_at, k.expires_at) {
+                    (Some(at), _) => format!("revoked {}", at.format("%Y-%m-%d")),
+                    (None, Some(at)) if at < Utc::now() => format!("expired {}", at.format("%Y-%m-%d")),
+                    (None, Some(at)) => format!("until {}", at.format("%Y-%m-%d")),
+                    (None, None) => "active".into(),
                 };
                 let created = k.created_at.format("%Y-%m-%d");
                 let project = k.project.unwrap_or_else(|| "-".into());
@@ -261,6 +288,25 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
             settings::set_route(&store, path, &name, &routing::Route { targets, pick, weights, timeout }).await?
         }
         Command::Route(Route::Remove { name }) => settings::set_route(&store, path, &name, &routing::Route::default()).await?,
+        Command::Settings(Settings::List) => {
+            let mut written = config.written;
+            for (name, value) in written.iter_mut().filter_map(|(_, s)| s.as_table_mut()).flatten() {
+                if options::SECRETS.contains(&name.as_str()) {
+                    *value = options::SAVED.into();
+                }
+            }
+            print!("{}", toml::to_string(&written)?);
+        }
+        Command::Settings(Settings::Set { section, values }) => {
+            let mut table = toml::Table::new();
+            for value in values {
+                let (name, text) = value.split_once('=').context("write it as name=value")?;
+                // Numbers, true, false and ["lists"] are what they look like. Anything else is text.
+                let value = toml::from_str::<toml::Table>(&format!("v = {text}")).ok().and_then(|mut t| t.remove("v"));
+                table.insert(name.into(), value.unwrap_or_else(|| text.into()));
+            }
+            settings::set_options(&store, path, &section, table).await?;
+        }
         Command::Login(login) => {
             let provider = config.providers.get(&login.provider).context("no provider has that name")?;
             let account = sign_in::Account::new(&login.provider, provider)?;

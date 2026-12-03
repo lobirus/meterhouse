@@ -12,7 +12,11 @@ use anyhow::{Context, Result, bail};
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 
-use crate::{routing::Route, rules::Rule};
+use crate::{
+    options::{self, Options},
+    routing::Route,
+    rules::Rule,
+};
 
 static BUILT_IN: Dir = include_dir!("$CARGO_MANIFEST_DIR/providers");
 
@@ -30,6 +34,11 @@ pub struct Config {
     pub rules: Vec<Rule>,
     /// Where days, weeks and months start.
     pub time_zone: String,
+    pub options: Options,
+    /// The same as it was written, with nothing filled in.
+    pub written: toml::Table,
+    /// The part of it that is in meterhouse.toml or the environment.
+    pub file_options: toml::Table,
 }
 
 /// Settings made in the console or on the command line.
@@ -38,6 +47,8 @@ pub struct Saved {
     pub providers: BTreeMap<String, SavedProvider>,
     pub routes: BTreeMap<String, Route>,
     pub rules: Vec<Rule>,
+    /// Sections of `Options`.
+    pub options: toml::Table,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -58,12 +69,16 @@ struct File {
     routes: BTreeMap<String, Route>,
     #[serde(default)]
     rules: Vec<Rule>,
-    #[serde(default = "utc")]
-    time_zone: String,
-}
-
-fn utc() -> String {
-    "UTC".into()
+    time_zone: Option<String>,
+    keep_days: Option<i64>,
+    #[serde(default)]
+    email: toml::Table,
+    #[serde(default)]
+    sso: toml::Table,
+    #[serde(default)]
+    alerts: toml::Table,
+    #[serde(default)]
+    export: toml::Table,
 }
 
 fn default_listen() -> String {
@@ -373,11 +388,22 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
         rule.check().with_context(|| format!("rule {:?}", rule.title))?;
     }
     let rules = file.rules.into_iter().chain(saved.rules.iter().cloned()).collect();
-    let time_zone = secrets.get("METERHOUSE_TIME_ZONE").unwrap_or(file.time_zone);
     let listen = secrets.get("METERHOUSE_LISTEN").unwrap_or(file.listen);
-    let public_url = secrets.get("METERHOUSE_URL").or(file.public_url);
-    let public_url = public_url.unwrap_or_else(|| format!("http://{}", listen.replace("0.0.0.0", "localhost")));
-    Ok(Config { listen, public_url: public_url.trim_end_matches('/').into(), providers, routes, file_routes, rules, time_zone })
+
+    let mut general = toml::Table::new();
+    general.extend(secrets.get("METERHOUSE_URL").or(file.public_url).map(|v| ("public_url".into(), v.into())));
+    general.extend(secrets.get("METERHOUSE_TIME_ZONE").or(file.time_zone).map(|v| ("time_zone".into(), v.into())));
+    general.extend(file.keep_days.map(|v| ("keep_days".into(), v.into())));
+    let sections = [("general", general), ("email", file.email), ("sso", file.sso), ("alerts", file.alerts), ("export", file.export)];
+    let file_options: toml::Table = sections.into_iter().map(|(name, section)| (name.into(), section.into())).collect();
+    let written = merge(saved.options.clone(), file_options.clone());
+    let options = options::read(written.clone(), |name| secrets.get(name))?;
+    let time_zone = Some(options.general.time_zone.clone()).filter(|z| !z.is_empty()).unwrap_or_else(|| "UTC".into());
+    let public_url = match options.general.public_url.trim_end_matches('/') {
+        "" => format!("http://{}", listen.replace("0.0.0.0", "localhost")),
+        url => url.into(),
+    };
+    Ok(Config { listen, public_url, providers, routes, file_routes, rules, time_zone, options, written, file_options })
 }
 
 pub fn is_built_in(name: &str) -> bool {

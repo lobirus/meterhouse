@@ -150,6 +150,7 @@ async fn answer(
             cost_nanousd: None,
             cached: false,
             kept: None,
+            trace: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(String::from),
             first_byte_ms: None,
             duration_ms: 0,
         },
@@ -888,12 +889,15 @@ impl Call {
         };
         tracing::info!(
             provider = record.provider, model = record.model, status = record.status, outcome = ?record.outcome,
-            input = record.usage.input, output = record.usage.output, ms = record.duration_ms, "request"
+            input = record.usage.input, output = record.usage.output, ms = record.duration_ms,
+            key = record.caller.key, team = record.caller.team, project = record.caller.project,
+            dollars = record.cost_nanousd.map(|n| n as f64 / 1e9), "request"
         );
         // Counting tokens is free and has no usage of its own.
         if api == Api::CountTokens {
             return;
         }
+        app.telemetry.add(&record, &config.options.export);
         record.kept = keep_days.filter(|_| !sent.is_empty()).map(|days| Kept { request: sent, answer: received, days });
         let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&record.caller)).collect();
         app.meters.add(&rules, &record);

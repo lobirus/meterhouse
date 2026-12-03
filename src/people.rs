@@ -253,6 +253,14 @@ pub async fn session(db: &PgPool, token: &str) -> sqlx::Result<Option<Me>> {
     sqlx::query_as(sql).bind(hash(token)).fetch_optional(db).await
 }
 
+/// The person whose key this is, if it may manage Meterhouse.
+pub async fn with_key(db: &PgPool, key: &str) -> sqlx::Result<Option<Me>> {
+    let sql = "SELECT u.id, u.email, u.role, u.team_id, t.name AS team
+               FROM api_keys k JOIN users u ON u.id = k.user_id LEFT JOIN teams t ON t.id = u.team_id
+               WHERE k.hash = $1 AND k.manages AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL";
+    sqlx::query_as(sql).bind(hash(key)).fetch_optional(db).await
+}
+
 pub async fn preferences(db: &PgPool, user: i64) -> sqlx::Result<Value> {
     sqlx::query_scalar("SELECT preferences FROM users WHERE id = $1").bind(user).fetch_one(db).await
 }

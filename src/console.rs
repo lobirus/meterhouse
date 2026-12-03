@@ -1,6 +1,7 @@
 //! The web console and the API behind it.
 
 use std::{
+    net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -8,12 +9,13 @@ use std::{
 use anyhow::anyhow;
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, State},
+    extract::{ConnectInfo, FromRequestParts, Path, State},
     http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
 };
 use axum_extra::extract::Query;
+use chrono::{TimeDelta, Utc};
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,13 +23,15 @@ use serde_json::{Value, json};
 use crate::{
     audit,
     config::{self, Auth, Billing},
+    notify, options,
     people::{self, Me, Role},
     report::{self, Filter, Page},
     routing::Route,
     rules::{Each, Rule, What},
-    server::App,
-    settings, sign_in,
-    store::Caller,
+    server::{App, bearer},
+    settings, sign_in, sso,
+    store::{Caller, KEY_PREFIX, KeySettings},
+    telemetry,
 };
 
 static PAGES: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
@@ -57,18 +61,24 @@ const DONE: Reply = Ok(Json(Value::Null));
 
 const COOKIE: &str = "meterhouse_session";
 
-fn session_token(headers: &HeaderMap) -> Option<&str> {
+fn find_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let cookies = headers.get_all(header::COOKIE).into_iter().filter_map(|c| c.to_str().ok());
-    cookies.flat_map(|c| c.split("; ")).find_map(|c| c.strip_prefix(COOKIE)?.strip_prefix('='))
+    cookies.flat_map(|c| c.split("; ")).find_map(|c| c.strip_prefix(name)?.strip_prefix('='))
+}
+
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    find_cookie(headers, COOKIE)
 }
 
 impl FromRequestParts<Arc<App>> for Me {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Problem> {
-        let me = match session_token(&parts.headers) {
-            Some(token) => people::session(&app.store.pool, token).await?,
-            None => None,
+        let key = bearer(&parts.headers).filter(|k| k.starts_with(KEY_PREFIX));
+        let me = match (key, session_token(&parts.headers)) {
+            (Some(key), _) => people::with_key(&app.store.pool, key).await?,
+            (None, Some(token)) => people::session(&app.store.pool, token).await?,
+            (None, None) => None,
         };
         me.ok_or_else(|| Problem(StatusCode::UNAUTHORIZED, "Sign in first".into()))
     }
@@ -88,12 +98,33 @@ impl FromRequestParts<Arc<App>> for Admin {
     }
 }
 
+/// Settings can hold secrets, so only administrators see them.
+struct Owner(Me);
+
+impl FromRequestParts<Arc<App>> for Owner {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Problem> {
+        match Me::from_request_parts(parts, app).await? {
+            me if me.role == Role::Admin => Ok(Self(me)),
+            _ => Err(Problem(StatusCode::FORBIDDEN, "Only administrators can do this".into())),
+        }
+    }
+}
+
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/me", get(me))
         .route("/api/accept", post(accept))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/forgot", post(forgot))
+        .route("/api/sso", get(sso_start))
+        .route("/api/sso/callback", get(sso_finish))
+        .route("/metrics", get(metrics))
+        .route("/api/settings", get(all_settings))
+        .route("/api/settings/{name}", put(change_settings))
+        .route("/api/settings/{name}/test", post(test_settings))
         .route("/api/password", put(password))
         .route("/api/preferences", put(preferences))
         .route("/api/usage", get(usage))
@@ -101,7 +132,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/requests", get(requests))
         .route("/api/models", get(models))
         .route("/api/keys", get(keys).post(create_key))
-        .route("/api/keys/{prefix}", delete(revoke_key))
+        .route("/api/keys/{prefix}", delete(revoke_key).put(change_key))
         .route("/api/requests/{id}/text", get(request_text))
         .route("/api/audit", get(audit_log))
         .route("/api/rules", get(rules).post(add_rule))
@@ -162,17 +193,66 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
         Some(me) => people::preferences(&app.store.pool, me.id).await?,
         None => json!({}),
     };
-    Ok(Json(json!({"me": me, "setup": setup, "preferences": preferences, "version": env!("CARGO_PKG_VERSION")})))
+    let config = app.config();
+    let sso = &config.options.sso;
+    Ok(Json(json!({
+        "me": me, "setup": setup, "preferences": preferences, "version": env!("CARGO_PKG_VERSION"),
+        "sso": sso.is_on().then(|| if sso.title.is_empty() { "your company account" } else { &sso.title }),
+        "passwords": !(sso.is_on() && sso.only),
+        "email": config.options.email.is_on(),
+    })))
 }
 
-/// Signs someone in by setting the session cookie.
-async fn start_session(app: &App, headers: &HeaderMap, user: i64) -> Result<Response, Problem> {
-    let token = people::start_session(&app.store.pool, user).await?;
+fn cookie(app: &App, headers: &HeaderMap, name: &str, value: &str, rest: &str) -> String {
     let https = app.config().public_url.starts_with("https://")
         || headers.get("x-forwarded-proto").is_some_and(|p| p == "https");
-    let secure = if https { "; Secure" } else { "" };
-    let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000{secure}");
+    format!("{name}={value}; HttpOnly; {rest}{}", if https { "; Secure" } else { "" })
+}
+
+/// The cookie that keeps someone signed in.
+async fn session_cookie(app: &App, headers: &HeaderMap, user: i64) -> Result<String, Problem> {
+    let token = people::start_session(&app.store.pool, user).await?;
+    Ok(cookie(app, headers, COOKIE, &token, "Path=/; SameSite=Strict; Max-Age=2592000"))
+}
+
+async fn start_session(app: &App, headers: &HeaderMap, user: i64) -> Result<Response, Problem> {
+    let cookie = session_cookie(app, headers, user).await?;
     Ok(([(header::SET_COOKIE, cookie)], Json(Value::Null)).into_response())
+}
+
+const SSO_COOKIE: &str = "meterhouse_sso";
+
+/// The sign-in page shows what went wrong.
+fn failed_sso(error: anyhow::Error) -> Response {
+    let mut url = reqwest::Url::parse("http://x/").expect("a valid address");
+    url.query_pairs_mut().append_pair("problem", &format!("{error:#}"));
+    Redirect::to(&format!("/?{}", url.query().unwrap_or_default())).into_response()
+}
+
+async fn sso_start(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    match sso::start(&app).await {
+        Ok((url, remember)) => {
+            let cookie = cookie(&app, &headers, SSO_COOKIE, &remember, "Path=/api/sso; SameSite=Lax; Max-Age=900");
+            ([(header::SET_COOKIE, cookie)], Redirect::to(&url)).into_response()
+        }
+        Err(error) => failed_sso(error),
+    }
+}
+
+async fn sso_finish(State(app): State<Arc<App>>, headers: HeaderMap, Query(back): Query<sso::Callback>) -> Response {
+    let remembered = find_cookie(&headers, SSO_COOKIE).unwrap_or_default();
+    let user = match sso::finish(&app, back, remembered).await {
+        Ok(user) => user,
+        Err(error) => return failed_sso(error),
+    };
+    let who: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1").bind(user).fetch_one(&app.store.pool).await.unwrap_or_default();
+    if let Err(error) = audit::add(&app.store.pool, &who, "GET sso", "sso", &json!({}), None).await {
+        tracing::error!(%error, "cannot write to the audit log");
+    }
+    match session_cookie(&app, &headers, user).await {
+        Ok(cookie) => ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response(),
+        Err(problem) => problem.into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -200,6 +280,10 @@ struct Login {
 
 async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Json<Login>) -> Result<Response, Problem> {
     const PAUSE: Duration = Duration::from_secs(15 * 60);
+    let config = app.config();
+    if config.options.sso.is_on() && config.options.sso.only {
+        return Err(Problem(StatusCode::FORBIDDEN, "Sign in with your company account".into()));
+    }
     let email = body.email.trim().to_lowercase();
     {
         let mut failures = app.failures.lock().unwrap();
@@ -221,6 +305,25 @@ async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Json
             Err(Problem(StatusCode::UNAUTHORIZED, "Wrong email or password".into()))
         }
     }
+}
+
+#[derive(Deserialize)]
+struct Forgot {
+    email: String,
+}
+
+/// Always gives the same answer, so nobody can find out who has an account.
+async fn forgot(State(app): State<Arc<App>>, Json(body): Json<Forgot>) -> Reply {
+    let sql = "SELECT id, email FROM users WHERE email = lower(trim($1)) AND disabled_at IS NULL";
+    let found: Option<(i64, String)> = sqlx::query_as(sql).bind(&body.email).fetch_optional(&app.store.pool).await?;
+    if let Some((id, email)) = found.filter(|_| app.config().options.email.is_on()) {
+        let again = Utc::now() + TimeDelta::minutes(5);
+        if notify::first(&app.store.pool, &format!("password {id}"), again).await? {
+            // Takes a moment, which would also give it away.
+            tokio::spawn(async move { notify::invite(&app, id, &email, false).await });
+        }
+    }
+    DONE
 }
 
 async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
@@ -303,7 +406,8 @@ async fn keys(State(app): State<Arc<App>>, me: Me) -> Reply {
 struct NewKey {
     /// Administrators can create keys for others.
     email: Option<String>,
-    project: Option<String>,
+    #[serde(flatten)]
+    settings: KeySettings,
 }
 
 async fn create_key(State(app): State<Arc<App>>, me: Me, Json(body): Json<NewKey>) -> Reply {
@@ -318,8 +422,13 @@ async fn create_key(State(app): State<Arc<App>>, me: Me, Json(body): Json<NewKey
         }
         _ => me.email,
     };
-    let key = app.store.create_key(&email, body.project.as_deref()).await?;
+    let key = app.store.create_key(&email, &body.settings).await?;
     Ok(Json(json!({"key": key})))
+}
+
+async fn change_key(State(app): State<Arc<App>>, me: Me, Path(prefix): Path<String>, Json(body): Json<KeySettings>) -> Reply {
+    app.store.change_key(&prefix, me.scope(), &body).await?;
+    DONE
 }
 
 async fn revoke_key(State(app): State<Arc<App>>, me: Me, Path(prefix): Path<String>) -> Reply {
@@ -369,7 +478,8 @@ async fn add_person(State(app): State<Arc<App>>, me: Me, Json(mut body): Json<Ne
     }
     people::set_role(db, id, body.role).await?;
     people::set_team(db, id, &body.team).await?;
-    Ok(Json(json!({"link": people::invite(&app.store.pool, Some(id)).await?})))
+    let (link, sent) = notify::invite(&app, id, &body.email, true).await?;
+    Ok(Json(json!({"link": link, "sent": sent})))
 }
 
 #[derive(Deserialize)]
@@ -408,7 +518,10 @@ async fn change_person(
 
 async fn person_link(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>) -> Reply {
     may_manage(&app, &me, id).await?;
-    Ok(Json(json!({"link": people::invite(&app.store.pool, Some(id)).await?})))
+    let (email, joined): (String, bool) =
+        sqlx::query_as("SELECT email, password_hash IS NOT NULL FROM users WHERE id = $1").bind(id).fetch_one(&app.store.pool).await?;
+    let (link, sent) = notify::invite(&app, id, &email, !joined).await?;
+    Ok(Json(json!({"link": link, "sent": sent})))
 }
 
 #[derive(Serialize)]
@@ -501,6 +614,59 @@ async fn request_text(State(app): State<Arc<App>>, me: Me, Path(id): Path<i64>) 
         sqlx::query_as(sql).bind(id).bind(me.role == Role::Admin).bind(me.id).fetch_optional(&app.store.pool).await?;
     let Some((request, answer)) = kept else { return Ok(Json(Value::Null)) };
     Ok(Json(json!({"request": app.store.seal.open(&request)?, "answer": app.store.seal.open(&answer)?})))
+}
+
+/// For Prometheus on the same machine, or with a key that manages Meterhouse.
+async fn metrics(State(app): State<Arc<App>>, from: ConnectInfo<SocketAddr>, headers: HeaderMap, admin: Result<Admin, Problem>) -> Result<String, Problem> {
+    // A proxy on this machine passes on requests from anywhere.
+    let here = from.0.ip().to_canonical().is_loopback() && !headers.contains_key("x-forwarded-for");
+    if !here {
+        admin?;
+    }
+    Ok(app.telemetry.text())
+}
+
+/// What is set, without secrets, and what the console cannot change.
+async fn all_settings(State(app): State<Arc<App>>, _: Owner) -> Reply {
+    let config = app.config();
+    let mut set = json!(config.written);
+    for section in set.as_object_mut().into_iter().flat_map(|s| s.values_mut()) {
+        for (name, value) in section.as_object_mut().into_iter().flatten() {
+            // A text such as $SMTP_PASSWORD only says where the secret is.
+            if options::SECRETS.contains(&name.as_str()) && value.as_str().is_some_and(|v| !v.is_empty() && !v.starts_with('$')) {
+                *value = options::SAVED.into();
+            }
+        }
+    }
+    Ok(Json(json!({"set": set, "fixed": config.file_options, "public_url": config.public_url})))
+}
+
+async fn change_settings(State(app): State<Arc<App>>, _: Owner, Path(name): Path<String>, Json(body): Json<toml::Table>) -> Reply {
+    settings::set_options(&app.store, &app.settings_path().await, &name, body).await?;
+    app.reload().await?;
+    DONE
+}
+
+async fn test_settings(State(app): State<Arc<App>>, Owner(me): Owner, Path(name): Path<String>) -> Reply {
+    let config = app.config();
+    let message = notify::Message {
+        subject: "Meterhouse can reach you".into(),
+        lines: vec!["This is a test. Alerts and reports will arrive the same way.".into()],
+        link: Some(("Open Meterhouse", config.public_url.clone())),
+    };
+    match name.as_str() {
+        "email" => notify::send(&app, &me.email, &message).await?,
+        "alerts" if config.options.alerts.to.is_empty() => return Err(anyhow!("Nobody is notified yet").into()),
+        "alerts" => {
+            for to in &config.options.alerts.to {
+                notify::send(&app, to, &message).await?;
+            }
+        }
+        "export" => telemetry::test(&app).await?,
+        "sso" => _ = sso::discover(&app, &config.options.sso).await?,
+        _ => return Err(anyhow!("There is nothing to test").into()),
+    }
+    DONE
 }
 
 async fn audit_log(State(app): State<Arc<App>>, _: Admin, Query(f): Query<Filter>) -> Reply {
