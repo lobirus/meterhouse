@@ -12,8 +12,6 @@ Everything is open source under Apache 2.0. There is no paid edition. What comes
 
 ## Install
 
-Version 0.1.0 has no web console yet. Until the next release, use Docker Compose to get it.
-
 **Ubuntu Server 22.04 or newer.** Installs PostgreSQL too.
 
 ```sh
