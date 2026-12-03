@@ -65,6 +65,10 @@ async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes)
             let pieces: String = text.as_bytes().chunks(3).map(|t| format!("data: {}\n\n", piece(t))).collect();
             sse(&format!("{pieces}data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})))
         }
+        "/echo/embeddings" => {
+            let about = |word: &str| request["input"].as_str().unwrap().contains(word) as u8;
+            axum::Json(json!({"data": [{"embedding": [about("order"), about("refund"), 0.1]}]})).into_response()
+        }
         // One of the two keys is used up.
         "/keys/chat" if headers["authorization"] == "Bearer used-up" => StatusCode::TOO_MANY_REQUESTS.into_response(),
         "/keys/chat" => axum::Json(json!({"choices": []})).into_response(),
@@ -606,6 +610,11 @@ async fn rules_limit_people_and_protect_data() {
         models = ["keys/*"]
         minutes = 5
         [[rules]]
+        kind = "cache"
+        models = ["echo/faq"]
+        minutes = 5
+        embed = "echo/embed"
+        [[rules]]
         kind = "keep"
         models = ["echo/*"]
         days = 3
@@ -655,6 +664,10 @@ async fn rules_limit_people_and_protect_data() {
     }
     let first = say("keys/m", "same", false).await.unwrap();
     assert_eq!(first.headers()["x-meterhouse-cache"], "hit");
+    for (question, answer) in [("where is my order", "where is my order"), ("the order, where is it", "where is my order"), ("a refund", "a refund")] {
+        assert_eq!(words(&say("echo/faq", question, false).await.unwrap().text().await.unwrap()), answer);
+    }
+    assert_eq!(say("keys/m", "last", false).await.unwrap().status(), 200);
     assert_eq!(g.seen().last().unwrap().headers["authorization"], "Bearer good");
 }
 

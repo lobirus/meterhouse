@@ -64,6 +64,16 @@ pub struct Cache {
     pub minutes: u64,
     #[serde(default)]
     pub each: Each,
+    /// Also answers questions that mean the same. This model turns them into numbers to compare.
+    #[serde(default)]
+    pub embed: String,
+    /// How close they have to be. 1 is the same.
+    #[serde(default = "close")]
+    pub similar: f32,
+}
+
+fn close() -> f32 {
+    0.95
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

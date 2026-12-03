@@ -32,7 +32,7 @@ Every rule has `title`, `enabled`, `who` (such as `["team:Sales", "person:ana@ex
 - `limit`: `measure` (`cost` in dollars, `tokens`, `requests`, `parallel`), `amount`, `per` (`minute`, `hour`, `day`, `week`, `month`), `each` (`together`, `team`, `person`, `project`, `key`), `then` (`stop`, `warn`).
 - `allow` and `block`: only these models, or all but these.
 - `guard`: `find` (`email`, `phone`, `card`, `iban`, `ip`, `ssn`, `secret`), `words`, `policy` with a `judge` model, `url` of your own service, `then` (`hide`, `stop`, `note`), `answers`.
-- `cache`: `minutes`, `each`.
+- `cache`: `minutes`, `each`, and an `embed` model with how `similar` questions have to be (0.95) to answer those from memory too.
 - `keep`: `days` to keep the text of requests.
 
 ## Models and providers

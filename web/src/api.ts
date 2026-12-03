@@ -44,7 +44,7 @@ export interface Rule {
   measure?: 'cost' | 'tokens' | 'requests' | 'parallel'; amount?: number; per?: 'minute' | 'hour' | 'day' | 'week' | 'month'
   each?: 'together' | 'team' | 'person' | 'project' | 'key'; then?: 'stop' | 'warn' | 'hide' | 'note'
   find?: Find[]; words?: string[]; policy?: string; judge?: string; url?: string; answers?: boolean
-  minutes?: number; days?: number
+  minutes?: number; embed?: string; similar?: number; days?: number
   used?: { name: string; used: number }[]
 }
 export interface Subscription {

@@ -64,7 +64,7 @@ function describe(r: Rule): string {
     const what = [...r.find!.map((f) => finds[f]), ...(r.words!.length ? [`${r.words!.length} words`] : []), ...(r.policy ? ['a policy'] : []), ...(r.url ? ['a service'] : [])].join(', ')
     return `${{ hide: 'Hide', stop: 'Stop', note: 'Mark' }[r.then as 'hide']}: ${what}`
   }
-  if (r.kind === 'cache') return `Repeat answers for ${r.minutes} minutes`
+  if (r.kind === 'cache') return `Repeat answers for ${r.minutes} minutes${r.embed ? ', also to similar questions' : ''}`
   if (r.kind === 'keep') return `Keep text for ${r.days} days`
   return r.models.join(', ')
 }
@@ -86,7 +86,7 @@ const columns: Column<Rule>[] = [
 const empty = (): Rule => ({
   id: null, title: '', enabled: true, who: is('manager') ? [`team:${state.me!.team}`] : [], models: [], kind: 'limit',
   measure: 'cost', amount: 100, per: 'month', each: 'together', then: 'stop',
-  find: [], words: [], policy: '', judge: '', url: '', answers: false, minutes: 60, days: 30,
+  find: [], words: [], policy: '', judge: '', url: '', answers: false, minutes: 60, embed: '', similar: 0.95, days: 30,
 })
 function edit(rule?: Rule) {
   if (rule?.id === null && !rule.used) return notify('This rule is set in meterhouse.toml. Change it there')
@@ -101,7 +101,7 @@ const key = (r: Rule) => r.id ?? `${r.title} ${describe(r)} ${r.who}`
 const fixed = computed(() => !edits || (!!form.value?.used && form.value.id === null))
 
 const fieldsOf: Record<Rule['kind'], (keyof Rule)[]> = {
-  limit: ['measure', 'amount', 'per', 'each', 'then'], allow: [], block: [], cache: ['minutes', 'each'], keep: ['days'],
+  limit: ['measure', 'amount', 'per', 'each', 'then'], allow: [], block: [], cache: ['minutes', 'each', 'embed', 'similar'], keep: ['days'],
   guard: ['find', 'words', 'policy', 'judge', 'url', 'then', 'answers'],
 }
 const save = () => attempt(async () => {
@@ -180,6 +180,8 @@ const remove = () => attempt(async () => {
 
         <label v-if="form.kind === 'cache'" class="field"><span>Remember for (minutes)</span><input v-model.number="form.minutes" type="number" min="1" required /></label>
         <label v-if="form.kind === 'cache'" class="field"><span>Shared</span><select v-model="form.each"><option value="together">by everyone</option><option v-for="e in (['team', 'person', 'project', 'key'] as const)" :key="e" :value="e">only within the same {{ e }}</option></select></label>
+        <label v-if="form.kind === 'cache'" class="field"><span>Embedding model</span><input v-model="form.embed" list="embeds" placeholder="Optional" /><datalist id="embeds"><option v-for="m in models.filter((m) => m.value.includes('embed'))" :key="m.value">{{ m.value }}</option></datalist><small>With one, questions that mean the same get the same answer too.</small></label>
+        <label v-if="form.kind === 'cache' && form.embed" class="field"><span>How alike they have to be</span><input v-model.number="form.similar" type="number" min="0.5" max="1" step="0.01" required /><small>1 is the same. Below 0.9, answers may not fit.</small></label>
         <label v-if="form.kind === 'keep'" class="field"><span>Keep for (days)</span><input v-model.number="form.days" type="number" min="1" required /></label>
 
         <div class="field"><span>Applies to</span><Chips v-model="form.who" :options="people" label="Applies to" placeholder="Everyone" /></div>

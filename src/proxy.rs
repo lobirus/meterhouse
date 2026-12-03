@@ -21,7 +21,7 @@ use tokio::{sync::mpsc, time::timeout};
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 use crate::{
-    cache::Answer,
+    cache::{self, Answer, Meaning},
     config::{Auth, Billing, Provider},
     guard::{self, Act, Guard, Hidden, Restore},
     prompts,
@@ -76,7 +76,7 @@ pub struct Call {
     pub hidden: Hidden,
     /// These also check the answer.
     pub guards: Vec<Guard>,
-    cache: Option<(Vec<u8>, Duration)>,
+    cache: Option<(Vec<u8>, Duration, Option<Meaning>)>,
     pub keep_days: Option<i32>,
     pub running: Option<Ticket>,
 }
@@ -102,6 +102,20 @@ pub async fn ask(app: &Arc<App>, caller: &Caller, model: &str, instructions: &st
         Some(words) => Ok(words.into()),
         None => Err(json["error"]["message"].as_str().unwrap_or("no answer").into()),
     }
+}
+
+/// Turns a text into numbers, with a model for that.
+async fn numbers(app: &Arc<App>, caller: &Caller, model: &str, text: &str) -> Option<Vec<f32>> {
+    let body = json!({"model": model, "input": text, "encoding_format": "float"}).to_string().into();
+    let headers = HeaderMap::from_iter([(HeaderName::from_static("x-meterhouse-tags"), HeaderValue::from_static("cache"))]);
+    let reply = Box::pin(answer(app.clone(), Api::Embeddings, None, caller.clone(), headers, body, false)).await;
+    let status = reply.status();
+    let body = axum::body::to_bytes(reply.into_body(), 4 * 1024 * 1024).await.ok()?;
+    let numbers = serde_json::from_slice(&body).ok().and_then(|json: Value| serde_json::from_value(json["data"][0]["embedding"].clone()).ok());
+    if numbers.is_none() {
+        tracing::warn!(model, %status, "cannot compare questions");
+    }
+    numbers
 }
 
 /// A number that stays the same throughout a conversation, if the client says which one it is.
@@ -210,11 +224,21 @@ pub async fn answer(
         let fresh = headers.get(header::CACHE_CONTROL).is_some_and(|v| v.as_bytes().starts_with(b"no-"));
         if let Some(cache) = cache.filter(|_| shared && !fresh) {
             let name = format!("{} {only:?} {} ", api.name(), cache.each.of(&call.record.caller));
-            let key = Sha256::new().chain_update(name).chain_update(&body).finalize().to_vec();
+            let key = Sha256::new().chain_update(&name).chain_update(&body).finalize().to_vec();
             if let Some(answer) = app.cache.get(&key) {
                 return call.repeat(answer);
             }
-            call.cache = Some((key, Duration::from_secs(cache.minutes * 60)));
+            let meaning = match cache::question(&body).filter(|_| !cache.embed.is_empty()) {
+                Some((question, rest)) => {
+                    let numbers = numbers(&app, &call.record.caller, &cache.embed, &question).await;
+                    numbers.map(|n| Meaning::new(&format!("{name}{rest}"), n))
+                }
+                None => None,
+            };
+            if let Some(answer) = meaning.as_ref().and_then(|m| app.cache.similar(m, cache.similar)) {
+                return call.repeat(answer);
+            }
+            call.cache = Some((key, Duration::from_secs(cache.minutes * 60), meaning));
         }
     }
 
@@ -706,9 +730,9 @@ impl Call {
 
     /// Keeps a good answer for the next time.
     fn remember(&mut self, body: &Bytes, content_type: &HeaderValue) {
-        let Some((key, keep)) = self.cache.take().filter(|_| self.record.outcome == Outcome::Ok) else { return };
+        let Some((key, keep, meaning)) = self.cache.take().filter(|_| self.record.outcome == Outcome::Ok) else { return };
         let target = (self.record.provider.clone(), self.record.model.clone());
-        let answer = Answer { target, usage: self.record.usage, content_type: content_type.clone(), body: body.clone() };
+        let answer = Answer { target, usage: self.record.usage, content_type: content_type.clone(), body: body.clone(), meaning };
         self.app.cache.put(key, answer, keep);
     }
 }
