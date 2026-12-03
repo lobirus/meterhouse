@@ -53,7 +53,8 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .small { font-size: 12px; }
 
 /* Buttons and fields */
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+textarea { resize: vertical; }
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--radius);
@@ -74,11 +75,13 @@ button, input, select { font: inherit; color: inherit; }
 .field { display: grid; gap: 4px; }
 .field > span { font-weight: 500; }
 .field small { color: var(--ink-2); font-size: 12px; }
-input:not([type='checkbox'], [type='radio']), select {
+input:not([type='checkbox'], [type='radio']), select, textarea {
   width: 100%; min-height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface);
 }
 input[type='checkbox'] { width: 14px; height: 14px; margin: 0; accent-color: var(--button); vertical-align: middle; }
-input::placeholder { color: var(--ink-3); }
+.form input[type='checkbox'] { margin-right: 4px; }
+textarea { padding: 6px 10px; }
+input::placeholder, textarea::placeholder { color: var(--ink-3); }
 input:disabled { background: var(--sunken); color: var(--ink-3); }
 select {
   appearance: none; padding-right: 26px; text-overflow: ellipsis;

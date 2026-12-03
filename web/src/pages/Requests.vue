@@ -6,7 +6,8 @@ import { label, useReport } from '../filters'
 import { dateTime, exactMoney, number, seconds } from '../format'
 import type { Column } from '../grid'
 import { nothing } from '../metrics'
-import { attempt, state } from '../state'
+import { attempt, is } from '../state'
+import Conversation from '../ui/Conversation.vue'
 import Drawer from '../ui/Drawer.vue'
 import Grid from '../ui/Grid.vue'
 import Period from '../ui/Period.vue'
@@ -34,11 +35,12 @@ const timer = setInterval(() => {
 }, 5000)
 onUnmounted(() => clearInterval(timer))
 
-const admin = state.me?.role === 'admin'
+const wide = !is('user')
 // These names are also how the server sorts.
 const columns: Column<Request>[] = [
   { id: 'started_at', title: 'Time', type: 'date', value: (r) => r.started_at, width: 175 },
-  { id: 'email', title: 'Person', value: (r) => r.email, width: 180, hidden: !admin },
+  { id: 'email', title: 'Person', value: (r) => r.email, width: 180, hidden: !wide },
+  { id: 'team', title: 'Team', value: (r) => r.team, width: 120, hidden: true },
   { id: 'project', title: 'Project', value: (r) => r.project, width: 115 },
   { id: 'model', title: 'Model', value: (r) => r.model, width: 170 },
   { id: 'provider', title: 'Provider', value: (r) => r.provider, width: 115 },
@@ -68,10 +70,10 @@ const tone = (r: Request) => ({ ok: 'good', error: 'bad', cancelled: '' })[r.out
 const some = (n: number | null) => (n === null ? 'Not reported' : number(n))
 function details(r: Request): [string, [string, string | null | false][]][] {
   return [
-    ['Who', [['Person', r.email], ['Key', `${r.key}…`], ['Project', r.project], ['Tags', r.tags.join(', ')]]],
+    ['Who', [['Person', r.email], ['Team', r.team], ['Key', `${r.key}…`], ['Project', r.project], ['Tags', r.tags.join(', ')]]],
     ['Answer', [
       ['Asked for', r.requested_model], ['Answered by', `${r.provider}/${r.model}`], ['Providers tried', r.attempts > 1 && String(r.attempts)],
-      ['Problem', r.error], ['Status code', String(r.status)], ['Streamed', r.streamed ? 'Yes' : 'No'],
+      ['Problem', r.error], ['Status code', String(r.status)], ['Streamed', r.streamed ? 'Yes' : 'No'], ['From memory', r.cached && 'Yes'],
     ]],
     ['Tokens and cost', [
       ['Input', some(r.input_tokens)], ['Input from cache', some(r.cache_read_tokens)], ['Written to cache', some(r.cache_write_tokens)], ['Output', some(r.output_tokens)],
@@ -99,8 +101,9 @@ function details(r: Request): [string, [string, string | null | false][]][] {
       <h3>{{ title }}</h3>
       <dl><template v-for="[name, value] in rows.filter((r) => r[1])" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></template></dl>
     </section>
+    <Conversation v-if="open.kept" :id="open.id" :key="open.id" />
     <div class="actions">
-      <button v-if="admin" type="button" class="button" @click="filters.set({ user: open.email })">This person's requests</button>
+      <button v-if="wide" type="button" class="button" @click="filters.set({ user: open.email })">This person's requests</button>
       <button type="button" class="button" @click="filters.set({ model: open.model })">Requests to this model</button>
     </div>
   </Drawer>

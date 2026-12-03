@@ -2,26 +2,27 @@
 import { ChevronDown, PanelLeft } from '@lucide/vue'
 import { computed, ref, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from './api'
+import { api, type Role } from './api'
 import { sections } from './pages'
 import Account from './pages/Account.vue'
 import Door from './pages/Door.vue'
-import { loadMe, state } from './state'
+import { label } from './filters'
+import { is, loadMe, state } from './state'
 import Find from './ui/Find.vue'
 import Menu from './ui/Menu.vue'
 
 const router = useRouter()
 const unreachable = ref(false)
 const account = ref(false)
-const admin = computed(() => state.me?.role === 'admin')
+const allowed = computed(() => is(...((router.currentRoute.value.meta.roles as Role[] | undefined) ?? ['admin', 'viewer', 'manager', 'user'])))
 // Links from an invitation open the door even for someone already signed in.
 const invited = ref(['/setup', '/join'].includes(location.pathname) && location.hash.length > 1)
-const menu = computed(() => sections.map((s) => ({ ...s, pages: s.pages.filter((p) => admin.value || !p.admin) })))
+const menu = computed(() => sections.map((s) => ({ ...s, pages: s.pages.filter((p) => is(...p.roles)) })))
 const small = computed(() => state.preferences.smallMenu)
 const themes = { '': 'Same as this computer', light: 'Light', dark: 'Dark' }
 
 watchEffect(() => {
-  if (state.me && !admin.value && router.currentRoute.value.meta.admin) router.replace('/')
+  if (state.me && !allowed.value) router.replace('/')
 })
 
 async function load() {
@@ -57,7 +58,7 @@ async function signOut() {
       <Menu right quiet title="Your account">
         <template #button><span class="who">{{ state.me.email.slice(0, 2).toUpperCase() }}</span><ChevronDown :size="14" /></template>
         <template #default="{ close }">
-          <div class="about"><strong>{{ state.me.email }}</strong><small>{{ admin ? 'Administrator' : 'User' }}</small></div>
+          <div class="about"><strong>{{ state.me.email }}</strong><small>{{ label(state.me.role) }}{{ state.me.team ? `, ${state.me.team}` : '' }}</small></div>
           <label class="field theme"><span>Appearance</span>
             <select :value="state.preferences.theme ?? ''" @change="state.preferences.theme = (($event.target as HTMLSelectElement).value || undefined) as 'light' | undefined"><option v-for="(title, id) in themes" :key="id" :value="id">{{ title }}</option></select>
           </label>
@@ -74,7 +75,7 @@ async function signOut() {
       </section>
       <button type="button" class="fold" :title="small ? 'Show names' : 'Only icons'" @click="state.preferences.smallMenu = !small"><PanelLeft :size="16" /><span>Collapse</span></button>
     </nav>
-    <main><RouterView v-if="admin || !$route.meta.admin" /></main>
+    <main><RouterView v-if="allowed" /></main>
     <div id="beside" />
     <Account v-if="account" @close="account = false" />
   </div>

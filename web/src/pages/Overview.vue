@@ -6,7 +6,7 @@ import { isoDay, label, useReport, type Step } from '../filters'
 import { count } from '../format'
 import { show, type Column } from '../grid'
 import { bucketTitle, buckets, colourSlots, metrics, nothing, usageColumns, type Metric, type MetricId } from '../metrics'
-import { attempt, state } from '../state'
+import { attempt, is } from '../state'
 import Chart, { type Series } from '../ui/Chart.vue'
 import FilterBar from '../ui/FilterBar.vue'
 import Grid from '../ui/Grid.vue'
@@ -15,7 +15,7 @@ import Views from '../ui/Views.vue'
 
 const { filters, period, query, fields, renew } = useReport()
 const groups: Record<string, string> = {
-  model: 'Model', provider: 'Provider', ...(state.me?.role === 'admin' ? { user: 'Person' } : {}), project: 'Project', key: 'Key', tag: 'Tag', error: 'Problem',
+  model: 'Model', provider: 'Provider', ...(is('user') ? {} : { user: 'Person' }), ...(is('admin', 'viewer') ? { team: 'Team' } : {}), project: 'Project', key: 'Key', tag: 'Tag', error: 'Problem',
 }
 const by = computed(() => (filters.one('by') in groups ? filters.one('by') : 'model'))
 const metric = computed(() => (filters.one('show') in metrics ? filters.one('show') : 'cost') as MetricId)

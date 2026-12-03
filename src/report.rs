@@ -106,6 +106,10 @@ pub struct RequestRow {
     pub outcome: String,
     pub error: Option<String>,
     pub attempts: i16,
+    /// The answer came from memory.
+    pub cached: bool,
+    /// Its text can be read.
+    pub kept: bool,
     pub input_tokens: Option<i64>,
     pub cache_read_tokens: Option<i64>,
     pub cache_write_tokens: Option<i64>,
@@ -264,7 +268,8 @@ pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, scope: Scope) -
     };
     let mut q = QueryBuilder::new(format!(
         "SELECT r.id, r.started_at, u.email, t.name AS team, p.name AS project, k.prefix AS key, r.tags, r.api, r.requested_model,
-            r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.input_tokens,
+            r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.cached,
+            EXISTS (SELECT FROM texts x WHERE x.request_id = r.id) AS kept, r.input_tokens,
             r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.cost_nanousd, r.first_byte_ms, r.duration_ms
          {TABLES}"
     ));

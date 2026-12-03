@@ -17,7 +17,7 @@ const router = createRouter({
   // Filters change the address too, and should not move the page.
   scrollBehavior: (to, from) => (to.path === from.path ? undefined : { top: 0 }),
   routes: [
-    ...sections.flatMap((s) => s.pages).map(({ path, title, admin, page }) => ({ path, component: page, meta: { title, admin } })),
+    ...sections.flatMap((s) => s.pages).map(({ path, title, roles, page }) => ({ path, component: page, meta: { title, roles } })),
     { path: '/start', component: () => import('./pages/Start.vue'), meta: { title: 'Get started' } },
     // The door opens on these instead of a page.
     { path: '/:door(setup|join)', component: { render: () => null } },

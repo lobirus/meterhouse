@@ -1,4 +1,5 @@
-export interface Me { id: number; email: string; role: 'admin' | 'user' }
+export type Role = 'admin' | 'viewer' | 'manager' | 'user'
+export interface Me { id: number; email: string; role: Role; team: string | null }
 export interface Person extends Me { created_at: string; disabled_at: string | null; joined: boolean; keys: number }
 export interface Key {
   prefix: string; email: string; project: string | null
@@ -12,9 +13,9 @@ export interface Usage {
 export interface Named extends Usage { name: string }
 export interface Trend extends Named { at: string }
 export interface Request {
-  id: number; started_at: string; email: string; project: string | null; key: string; tags: string[]; api: string; streamed: boolean
+  id: number; started_at: string; email: string; team: string | null; project: string | null; key: string; tags: string[]; api: string; streamed: boolean
   requested_model: string; provider: string; model: string; billing: 'metered' | 'seat'
-  status: number; outcome: 'ok' | 'error' | 'cancelled'; error: string | null; attempts: number
+  status: number; outcome: 'ok' | 'error' | 'cancelled'; error: string | null; attempts: number; cached: boolean; kept: boolean
   input_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null
   output_tokens: number | null; cost_nanousd: number | null; first_byte_ms: number | null; duration_ms: number
 }
@@ -25,7 +26,22 @@ export interface Provider {
   problem: string | null; models: number
 }
 export interface Model { name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null }
-export interface Route { name: string; targets: string[]; in_file: boolean }
+export interface Route {
+  name: string; targets: string[]; pick: 'order' | 'balance' | 'fastest' | 'cheapest'; weights: number[]; timeout: number | null; in_file: boolean
+}
+export interface Team { id: number; name: string; people: number; created_at: string }
+export interface AuditEntry { id: number; at: string; who: string; action: string; target: string; details: Record<string, unknown>; address: string | null }
+export type Find = 'email' | 'phone' | 'card' | 'iban' | 'ip' | 'ssn' | 'secret'
+/** What someone may do. Which fields count depends on `kind`. */
+export interface Rule {
+  id: number | null; title: string; enabled: boolean; who: string[]; models: string[]
+  kind: 'limit' | 'allow' | 'block' | 'guard' | 'cache' | 'keep'
+  measure?: 'cost' | 'tokens' | 'requests' | 'parallel'; amount?: number; per?: 'minute' | 'hour' | 'day' | 'week' | 'month'
+  each?: 'together' | 'team' | 'person' | 'project' | 'key'; then?: 'stop' | 'warn' | 'hide' | 'note'
+  find?: Find[]; words?: string[]; policy?: string; judge?: string; url?: string; answers?: boolean
+  minutes?: number; days?: number
+  used?: { name: string; used: number }[]
+}
 export interface Subscription {
   name: string; title: string; auth: Provider['auth']; sign_in_url: string | null; signed_in: boolean; problem: string | null
 }

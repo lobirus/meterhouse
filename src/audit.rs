@@ -1,11 +1,14 @@
 //! Who changed what.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 
 use axum::{
     body::{Body, to_bytes},
     extract::{ConnectInfo, FromRequestParts, MatchedPath, Request, State},
-    http::Method,
+    http::{Method, request::Parts},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -53,6 +56,34 @@ fn without_secrets(value: &mut Value) {
     }
 }
 
+/// Where a request came from. Only a proxy on the same machine or network may say that it came from elsewhere.
+fn address(parts: &Parts) -> Option<String> {
+    let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>()?.0.ip().to_canonical();
+    let near = match peer {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    };
+    let forwarded = parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()?.rsplit(',').next());
+    Some(forwarded.filter(|_| near).map_or_else(|| peer.to_string(), |ip| ip.trim().into()))
+}
+
+/// Numbers say little later on, above all when what they stood for is gone.
+async fn target(db: &PgPool, path: &str) -> String {
+    let mut parts: Vec<String> = path.split('/').map(String::from).collect();
+    let sql = match parts[0].as_str() {
+        "people" => "SELECT email FROM users WHERE id = $1",
+        "teams" => "SELECT name FROM teams WHERE id = $1",
+        "rules" => "SELECT COALESCE(NULLIF(value->>'title', ''), value->>'kind') FROM rules WHERE id = $1",
+        _ => return path.into(),
+    };
+    if let Some(id) = parts.get(1).and_then(|id| id.parse::<i64>().ok()) {
+        if let Ok(Some(name)) = sqlx::query_scalar(sql).bind(id).fetch_optional(db).await {
+            parts[1] = name;
+        }
+    }
+    parts.join("/")
+}
+
 /// Writes down every change that was made through the console's API.
 pub async fn watch(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
@@ -64,10 +95,9 @@ pub async fn watch(State(app): State<Arc<App>>, request: Request, next: Next) ->
         return axum::http::StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     let me = Me::from_request_parts(&mut parts, &app).await.ok();
-    let forwarded = parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(|v| v.split(',').next().unwrap_or(v).trim().to_string());
-    let address = forwarded.or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()));
+    let address = address(&parts);
     let action = format!("{} {path}", parts.method);
-    let target = parts.uri.path().trim_start_matches("/api/").to_string();
+    let target = target(&app.store.pool, parts.uri.path().trim_start_matches("/api/")).await;
     let mut details: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
     let reply = next.run(Request::from_parts(parts, Body::from(body))).await;
 

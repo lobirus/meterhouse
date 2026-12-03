@@ -4,13 +4,14 @@ import { api, type Key, type Named, type Person } from '../api'
 import { lastMonth } from '../filters'
 import type { Column } from '../grid'
 import { usageColumns } from '../metrics'
-import { attempt, notify, state } from '../state'
+import { attempt, is, notify, state } from '../state'
 import Connect from '../ui/Connect.vue'
 import Grid from '../ui/Grid.vue'
 import Modal from '../ui/Modal.vue'
 
 type Row = Key & { usage?: Named }
-const admin = state.me?.role === 'admin'
+const wide = !is('user')
+const others = is('admin', 'manager')
 const keys = ref<Row[]>()
 const people = ref<Person[]>([])
 const creating = ref(false)
@@ -22,14 +23,14 @@ const still = computed(() => revoking.value.filter((k) => !k.revoked_at))
 const load = async () => {
   const [list, usage] = await Promise.all([api<Key[]>('keys'), api<Named[]>(`usage?by=key&${lastMonth()}`)])
   keys.value = list.map((k) => ({ ...k, usage: usage.find((u) => u.name === k.prefix) }))
-  if (admin) people.value = await api('people')
+  if (others) people.value = await api('people')
 }
 attempt(load)
 const projects = computed(() => [...new Set(keys.value?.map((k) => k.project).filter(Boolean))])
 
 const columns: Column<Row>[] = [
   { id: 'prefix', title: 'Key', value: (k) => k.prefix, width: 130 },
-  { id: 'email', title: 'Person', value: (k) => k.email, width: 210, filter: admin, hidden: !admin },
+  { id: 'email', title: 'Person', value: (k) => k.email, width: 210, filter: wide, hidden: !wide },
   { id: 'project', title: 'Project', value: (k) => k.project, width: 140, filter: true },
   { id: 'status', title: 'Status', value: (k) => (k.revoked_at ? 'Revoked' : 'Active'), width: 100, filter: true },
   ...usageColumns<Row>((k) => k.usage, ['cost', 'requests'], ' (30d)').filter((c) => c.id !== 'last'),
@@ -65,7 +66,8 @@ const revoke = () => attempt(async () => {
     <button class="button main" @click="start">Create a key</button>
   </div>
 
-  <Grid name="Keys" :columns="columns" :rows="keys" :id="(k) => k.prefix" sort="-created_at" selectable @refresh="attempt(load)">
+  <Grid name="Keys" :columns="columns" :rows="keys" :id="(k) => k.prefix" sort="-created_at" 
+    :selectable="!is('viewer')" @refresh="attempt(load)">
     <template #selected="{ rows }"><button class="button danger" @click="revoking = rows">Revoke</button></template>
     <template #cell-prefix="{ row }"><code>{{ row.prefix }}…</code></template>
     <template #cell-status="{ row }"><span class="status" :class="row.revoked_at ? '' : 'good'">{{ row.revoked_at ? 'Revoked' : 'Active' }}</span></template>
@@ -76,7 +78,7 @@ const revoke = () => attempt(async () => {
   <Modal v-if="creating" :title="secret ? 'Your key is ready' : 'Create a key'" @close="creating = false">
     <Connect v-if="secret" :secret="secret" />
     <form v-else class="form" @submit.prevent="create">
-      <label v-if="admin" class="field">
+      <label v-if="others" class="field">
         <span>For</span>
         <select v-model="form.email"><option v-for="p in people" :key="p.id">{{ p.email }}</option></select>
       </label>

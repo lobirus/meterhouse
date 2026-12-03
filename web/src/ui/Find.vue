@@ -3,7 +3,7 @@ import { Search } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, type Key, type Model, type Person } from '../api'
-import { state } from '../state'
+import { is } from '../state'
 
 /** Jumps to a page, person, key or model from anywhere. */
 const props = defineProps<{ pages: { path: string; title: string }[] }>()
@@ -21,7 +21,7 @@ async function open() {
   dialog.value?.showModal()
   const search = (path: string, search: string) => ({ path, query: { search } })
   const [models, keys, people] = await Promise.all([
-    api<Model[]>('models'), api<Key[]>('keys'), state.me?.role === 'admin' ? api<Person[]>('people') : [],
+    api<Model[]>('models'), api<Key[]>('keys'), is('user') ? [] : api<Person[]>('people'),
   ]).catch(() => [[], [], []] as [Model[], Key[], Person[]])
   things.value = [
     ...people.map((p) => ({ title: p.email, kind: 'Person', to: search('/people', p.email) })),

@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, type Named } from './api'
 import type { Field, Option } from './grid'
-import { state } from './state'
+import { is } from './state'
 
 /** Filters live in the address, so what someone sees can be shared, bookmarked and saved as a view. */
 export function useFilters() {
@@ -56,7 +56,8 @@ export function useReport() {
   const now = ref(new Date())
   const period = computed(() => readPeriod(filters.one('period'), filters.one('from'), filters.one('to'), now.value))
   const lists: [string, string][] = [
-    ...(state.me?.role === 'admin' ? [['user', 'Person'] as [string, string]] : []),
+    ...(is('user') ? [] : [['user', 'Person'] as [string, string]]),
+    ...(is('admin', 'viewer') ? [['team', 'Team'] as [string, string]] : []),
     ['project', 'Project'], ['provider', 'Provider'], ['model', 'Model'], ['key', 'Key'], ['tag', 'Tag'], ['billing', 'Billing'], ['outcome', 'Result'], ['error', 'Problem'],
   ]
   const amounts: [string, string, string, number][] = [
@@ -89,7 +90,7 @@ export function useReport() {
 
 const labels: Record<string, string> = {
   '(none)': 'None', metered: 'Pay per use', seat: 'Subscription', ok: 'Done', error: 'Failed', cancelled: 'Cancelled',
-  admin: 'Administrator', user: 'User',
+  admin: 'Administrator', viewer: 'Viewer', manager: 'Manager', user: 'User',
 }
 export const label = (value: string) => labels[value] ?? value
 

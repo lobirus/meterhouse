@@ -1,5 +1,5 @@
 import { reactive, watch } from 'vue'
-import { api, type Me } from './api'
+import { api, type Me, type Role } from './api'
 
 /** How someone arranged one grid. Only what differs from the normal arrangement is kept. */
 export interface Arrangement {
@@ -23,6 +23,9 @@ interface Preferences {
 export const state = reactive({
   me: null as Me | null, setup: false, version: '', loaded: false, notice: '', preferences: {} as Preferences,
 })
+
+/** Whether the person has one of these roles. */
+export const is = (...roles: Role[]) => !!state.me && roles.includes(state.me.role)
 
 export async function loadMe() {
   Object.assign(state, await api<Pick<typeof state, 'me' | 'setup' | 'version' | 'preferences'>>('me'), { loaded: true })
