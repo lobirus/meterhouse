@@ -10,25 +10,15 @@ import './style.css'
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
-
-const page = (path: string, title: string, component: () => Promise<unknown>, admin = false) => ({
-  path,
-  component: component as never,
-  meta: { title, admin },
-})
+import { sections } from './pages'
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: () => ({ top: 0 }),
+  // Filters change the address too, and should not move the page.
+  scrollBehavior: (to, from) => (to.path === from.path ? undefined : { top: 0 }),
   routes: [
-    page('/', 'Overview', () => import('./pages/Overview.vue')),
-    page('/requests', 'Requests', () => import('./pages/Requests.vue')),
-    page('/keys', 'Keys', () => import('./pages/Keys.vue')),
-    page('/subscriptions', 'Subscriptions', () => import('./pages/Subscriptions.vue')),
-    page('/providers', 'Providers', () => import('./pages/Providers.vue'), true),
-    page('/models', 'Models', () => import('./pages/Models.vue')),
-    page('/people', 'People', () => import('./pages/People.vue'), true),
-    page('/start', 'Get started', () => import('./pages/Start.vue')),
+    ...sections.flatMap((s) => s.pages).map(({ path, title, admin, page }) => ({ path, component: page, meta: { title, admin } })),
+    { path: '/start', component: () => import('./pages/Start.vue'), meta: { title: 'Get started' } },
     // The door opens on these instead of a page.
     { path: '/:door(setup|join)', component: { render: () => null } },
     { path: '/:rest(.*)', redirect: '/' },

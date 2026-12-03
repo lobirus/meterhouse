@@ -5,13 +5,14 @@ export interface Key {
   created_at: string; revoked_at: string | null; last_used_at: string | null
 }
 export interface Usage {
-  requests: number; input_tokens: number; cached_tokens: number; output_tokens: number
-  cost_nanousd: number; seat_value_nanousd: number; unpriced: number
+  requests: number; errors: number; input_tokens: number; cache_read_tokens: number; cache_write_tokens: number
+  output_tokens: number; cost_nanousd: number; seat_value_nanousd: number; unpriced: number
+  p50_ms: number; p95_ms: number; first_byte_ms: number | null; last_used_at: string
 }
 export interface Named extends Usage { name: string }
-export interface Day extends Usage { day: string; errors: number }
+export interface Trend extends Named { at: string }
 export interface Request {
-  id: number; started_at: string; email: string; project: string | null; key: string; tags: string[]
+  id: number; started_at: string; email: string; project: string | null; key: string; tags: string[]; api: string; streamed: boolean
   requested_model: string; provider: string; model: string; billing: 'metered' | 'seat'
   status: number; outcome: 'ok' | 'error' | 'cancelled'; error: string | null; attempts: number
   input_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null
@@ -23,6 +24,7 @@ export interface Provider {
   enabled: boolean; built_in: boolean; in_file: boolean; key_in_file: boolean; has_key: boolean
   problem: string | null; models: number
 }
+export interface Model { name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null }
 export interface Route { name: string; targets: string[]; in_file: boolean }
 export interface Subscription {
   name: string; title: string; auth: Provider['auth']; signed_in: boolean; problem: string | null
@@ -35,6 +37,8 @@ export async function api<T = null>(path: string, method = 'GET', body?: unknown
   try {
     reply = await fetch(`/api/${path}`, {
       method,
+      // Saved even when someone leaves the page right after a change.
+      keepalive: path === 'preferences',
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })

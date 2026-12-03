@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { ChevronDown, PanelLeft } from '@lucide/vue'
 import { computed, ref, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from './api'
+import { sections } from './pages'
 import Account from './pages/Account.vue'
 import Door from './pages/Door.vue'
 import { loadMe, state } from './state'
+import Find from './ui/Find.vue'
+import Menu from './ui/Menu.vue'
 
 const router = useRouter()
 const unreachable = ref(false)
@@ -12,7 +16,9 @@ const account = ref(false)
 const admin = computed(() => state.me?.role === 'admin')
 // Links from an invitation open the door even for someone already signed in.
 const invited = ref(['/setup', '/join'].includes(location.pathname) && location.hash.length > 1)
-const pages = computed(() => router.getRoutes().filter((r) => r.meta.title && r.path !== '/start' && (admin.value || !r.meta.admin)))
+const menu = computed(() => sections.map((s) => ({ ...s, pages: s.pages.filter((p) => admin.value || !p.admin) })))
+const small = computed(() => state.preferences.smallMenu)
+const themes = { '': 'Same as this computer', light: 'Light', dark: 'Dark' }
 
 watchEffect(() => {
   if (state.me && !admin.value && router.currentRoute.value.meta.admin) router.replace('/')
@@ -44,20 +50,30 @@ async function signOut() {
 <template>
   <p v-if="unreachable" class="empty">Meterhouse cannot be reached. Trying again…</p>
   <Door v-else-if="state.loaded && (!state.me || invited)" @entered="entered" />
-  <div v-else-if="state.me" class="shell">
+  <div v-else-if="state.me" class="shell" :class="{ small }">
     <header>
-      <RouterLink to="/" class="brand"><img src="/icon.svg" alt="" width="26" height="26" />Meterhouse</RouterLink>
-      <nav aria-label="Main">
-        <RouterLink v-for="p in pages" :key="p.path" :to="p.path">{{ p.meta.title }}</RouterLink>
-      </nav>
-      <div class="me">
-        <span :title="state.me.email">{{ state.me.email }}</span>
-        <div>
-          <button class="link" @click="account = true">Password</button>
-          <button class="link" @click="signOut">Sign out</button>
-        </div>
-      </div>
+      <RouterLink to="/" class="brand"><img src="/icon.svg" alt="" width="22" height="22" /><span>Meterhouse</span></RouterLink>
+      <div class="middle"><Find :pages="menu.flatMap((s) => s.pages)" /></div>
+      <Menu right quiet title="Your account">
+        <template #button><span class="who">{{ state.me.email.slice(0, 2).toUpperCase() }}</span><ChevronDown :size="14" /></template>
+        <template #default="{ close }">
+          <div class="about"><strong>{{ state.me.email }}</strong><small>{{ admin ? 'Administrator' : 'User' }}</small></div>
+          <label class="field theme"><span>Appearance</span>
+            <select :value="state.preferences.theme ?? ''" @change="state.preferences.theme = (($event.target as HTMLSelectElement).value || undefined) as 'light' | undefined"><option v-for="(title, id) in themes" :key="id" :value="id">{{ title }}</option></select>
+          </label>
+          <button type="button" class="item" @click="close(); account = true">Change password</button>
+          <button type="button" class="item" @click="signOut">Sign out</button>
+          <p class="faint small">Meterhouse {{ state.version }}</p>
+        </template>
+      </Menu>
     </header>
+    <nav aria-label="Main">
+      <section v-for="s in menu" :key="s.title">
+        <h2>{{ s.title }}</h2>
+        <RouterLink v-for="p in s.pages" :key="p.path" :to="p.path" :title="small ? p.title : undefined"><component :is="p.icon" :size="16" /><span>{{ p.title }}</span></RouterLink>
+      </section>
+      <button type="button" class="fold" :title="small ? 'Show names' : 'Only icons'" @click="state.preferences.smallMenu = !small"><PanelLeft :size="16" /><span>Collapse</span></button>
+    </nav>
     <main><RouterView v-if="admin || !$route.meta.admin" /></main>
     <Account v-if="account" @close="account = false" />
   </div>
@@ -65,27 +81,40 @@ async function signOut() {
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
-header { position: sticky; top: 0; display: flex; flex-direction: column; height: 100vh; padding: 20px 12px; border-right: 1px solid var(--line); background: var(--surface); }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 20px; color: var(--ink); font-size: 16px; font-weight: 600; text-decoration: none; }
-nav { display: grid; gap: 2px; }
-nav a { padding: 8px 10px; border-radius: 6px; color: var(--ink-2); font-weight: 500; text-decoration: none; white-space: nowrap; }
-nav a:hover { color: var(--ink); }
-nav a.router-link-exact-active { background: var(--accent-wash); color: var(--ink); }
-.me { margin-top: auto; padding: 0 10px; font-size: 13px; }
-.me > span { display: block; overflow: hidden; text-overflow: ellipsis; }
-.me .link { color: var(--ink-2); margin-right: 14px; }
-main { width: 100%; max-width: 1200px; margin: 0 auto; padding: 36px 32px 80px; }
+.shell { display: grid; grid-template: 48px 1fr / 208px minmax(0, 1fr); min-height: 100vh; }
+.shell.small { grid-template-columns: 53px minmax(0, 1fr); }
+header { position: sticky; z-index: 15; top: 0; grid-column: 1 / -1; display: grid; grid-template-columns: 208px 1fr auto; align-items: center; padding: 0 12px 0 0; background: var(--bar); color: #fff; border-bottom: 1px solid light-dark(transparent, var(--line)); }
+.brand { display: flex; align-items: center; gap: 9px; padding-left: 15px; color: #fff; font-size: 15px; font-weight: 600; text-decoration: none; }
+.middle { display: flex; padding: 0 20px; }
+header :deep(.icon) { display: flex; gap: 4px; width: auto; padding: 0 4px; color: #fff; }
+header :deep(.icon:hover) { background: rgb(255 255 255 / 0.12); }
+.who { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #2f6fd6; font-size: 11px; font-weight: 600; }
+.about { display: grid; padding: 8px; }
+.about small { color: var(--ink-2); }
+.theme { padding: 8px; margin-bottom: 4px; border-block: 1px solid var(--line); }
+header p { padding: 8px; }
+nav { position: sticky; top: 48px; display: flex; flex-direction: column; gap: 14px; height: calc(100vh - 48px); padding: 14px 8px 8px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface); }
+nav h2 { padding: 0 10px 4px; color: var(--ink-3); font-size: 11px; font-weight: 600; }
+nav a, .fold { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); font-weight: 500; text-decoration: none; white-space: nowrap; cursor: pointer; }
+nav a:hover, .fold:hover { background: var(--hover); color: var(--ink); }
+nav a.router-link-exact-active { background: var(--accent-wash); color: var(--accent); }
+nav svg { flex: none; }
+.fold { margin-top: auto; }
+.small nav h2, .small nav span { display: none; }
+.small nav section + section { padding-top: 14px; border-top: 1px solid var(--line); }
+main { width: 100%; padding: 18px 20px 48px; }
 
 @media (max-width: 860px) {
-  .shell { display: block; }
-  header { position: static; display: grid; grid-template-columns: auto 1fr; align-items: center; height: auto; padding: 12px 16px 0; border-right: 0; border-bottom: 1px solid var(--line); }
-  .brand { padding: 0; }
-  .me { grid-area: 1 / 2; margin: 0; padding: 0; text-align: right; }
-  .me > span { display: none; }
-  .me .link { margin: 0 0 0 14px; padding: 8px 0; }
-  nav { grid-column: 1 / -1; display: flex; margin: 8px -16px 0; padding: 0 8px 8px; overflow-x: auto; }
-  nav a { padding: 10px; }
-  main { padding: 24px 16px 64px; }
+  .shell, .shell.small { display: block; }
+  header { grid-template-columns: auto 1fr auto; min-height: 48px; }
+  .middle { padding: 0 10px; }
+  .middle :deep(kbd), .brand span { display: none; }
+  nav { position: static; flex-direction: row; gap: 0; height: auto; padding: 4px 8px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav section { display: flex; }
+  nav h2, .fold { display: none; }
+  .small nav span { display: inline; }
+  .small nav section + section { padding: 0; border: 0; }
+  nav a { min-height: 40px; }
+  main { padding: 14px 12px 48px; }
 }
 </style>

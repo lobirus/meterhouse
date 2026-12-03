@@ -20,6 +20,7 @@ pub struct Filter {
     tag: Vec<String>,
     billing: Vec<String>,
     outcome: Vec<String>,
+    error: Vec<String>,
     /// Text anywhere in the names, tags or error of a request.
     search: Option<String>,
     /// Billionths of a dollar.
@@ -128,6 +129,7 @@ const TABLES: &str = "FROM requests r JOIN users u ON u.id = r.user_id JOIN api_
     LEFT JOIN projects p ON p.id = r.project_id";
 
 const PROJECT: &str = "coalesce(p.name, '(none)')";
+const ERROR: &str = "coalesce(r.error, '(none)')";
 const TARGET: &str = "r.provider || '/' || r.model";
 const TAGS: &str = "CASE WHEN r.tags = '{}' THEN ARRAY['(none)'] ELSE r.tags END";
 
@@ -143,6 +145,7 @@ fn grouping(by: &str) -> Result<(&'static str, String)> {
         "key" => "k.prefix",
         "billing" => "r.billing",
         "outcome" => "r.outcome",
+        "error" => ERROR,
         // A request with several tags counts under each of them.
         "tag" => return Ok(("t.tag", format!("CROSS JOIN LATERAL unnest({TAGS}) AS t(tag)"))),
         _ => bail!("cannot group by {by:?}"),
@@ -176,6 +179,7 @@ impl Filter {
             ("k.prefix", &self.key),
             ("r.billing", &self.billing),
             ("r.outcome", &self.outcome),
+            (ERROR, &self.error),
         ];
         for (column, values) in lists.into_iter().filter(|(_, values)| !values.is_empty()) {
             q.push(format!(" AND {column} = ANY(")).push_bind(values).push(")");
@@ -243,7 +247,7 @@ pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, user: Option<i6
         "email" => "u.email",
         "project" => "p.name",
         "key" => "k.prefix",
-        "started_at" | "api" | "requested_model" | "provider" | "model" | "billing" | "streamed" | "status" | "outcome"
+        "started_at" | "tags" | "api" | "requested_model" | "provider" | "model" | "billing" | "streamed" | "status" | "outcome"
         | "error" | "attempts" | "input_tokens" | "cache_read_tokens" | "cache_write_tokens" | "output_tokens"
         | "cost_nanousd" | "first_byte_ms" | "duration_ms" => &format!("r.{column}"),
         _ => bail!("cannot sort by {column:?}"),

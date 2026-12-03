@@ -1,120 +1,120 @@
 <script setup lang="ts">
-import { onUnmounted, reactive, ref, watch } from 'vue'
-import { api, type Named, type Request } from '../api'
-import { ago, count, exactMoney, seconds } from '../format'
+import { Radio } from '@lucide/vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { api, type Request, type Usage } from '../api'
+import { label, useReport } from '../filters'
+import { dateTime, exactMoney, number, seconds } from '../format'
+import type { Column } from '../grid'
+import { nothing } from '../metrics'
 import { attempt, state } from '../state'
+import Grid from '../ui/Grid.vue'
 import Modal from '../ui/Modal.vue'
+import Period from '../ui/Period.vue'
 
-const rows = ref<Request[]>()
-const more = ref(false)
+const { filters, period, query, fields } = useReport()
+const grid = ref<{ refresh: (quietly?: boolean) => Promise<void>; page: number; sort: string }>()
 const open = ref<Request>()
-const filter = reactive({ email: '', provider: '', model: '', outcome: '' })
-const choices = reactive<Record<'email' | 'provider' | 'model', string[]>>({ email: [], provider: [], model: [] })
+const live = ref(true)
 
-const ask = (before?: number) => {
-  const set = Object.entries({ ...filter, before: before ? String(before) : '' }).filter(([, v]) => v)
-  return api<Request[]>(`requests?${new URLSearchParams(set)}`)
-}
-
-const reload = () => attempt(async () => {
-  rows.value = await ask()
-  more.value = rows.value.length === 50
-})
-watch(filter, reload, { immediate: true })
-
-const older = () => attempt(async () => {
-  const next = await ask(rows.value!.at(-1)!.id)
-  rows.value!.push(...next)
-  more.value = next.length === 50
+const usage = shallowRef<Usage>(nothing)
+const question = computed(() => query())
+const sumUp = async () => (usage.value = (await api<Usage[]>(`usage?${question.value}`))[0] ?? nothing)
+watch(question, () => attempt(sumUp), { immediate: true })
+const load = computed(() => {
+  const range = period.value
+  question.value
+  return ({ before, ...page }: { sort: string; limit: number; offset: number; before?: Date }) =>
+    api<Request[]>(`requests?${query(page, before && range.open ? { ...range, to: before, open: false } : range)}`)
 })
 
-// New requests appear on their own, until someone has scrolled back through older ones.
-const timer = setInterval(async () => {
-  if (document.hidden || open.value || !rows.value || rows.value.length > 50) return
-  rows.value = await ask().catch(() => rows.value)
+// New requests appear on their own at the top of the newest.
+const timer = setInterval(() => {
+  if (!live.value || document.hidden || open.value || !period.value.open || grid.value?.page || grid.value?.sort !== '-started_at') return
+  Promise.all([grid.value.refresh(true), sumUp()]).catch(() => {})
 }, 5000)
 onUnmounted(() => clearInterval(timer))
 
-attempt(async () => {
-  const from = encodeURIComponent(new Date(Date.now() - 90 * 864e5).toISOString())
-  const names = async (by: string) => (await api<Named[]>(`usage?by=${by}&from=${from}`)).map((r) => r.name).sort()
-  ;[choices.provider, choices.model] = await Promise.all([names('provider'), names('model')])
-  if (state.me?.role === 'admin') choices.email = await names('user')
-})
+const admin = state.me?.role === 'admin'
+// These names are also how the server sorts.
+const columns: Column<Request>[] = [
+  { id: 'started_at', title: 'Time', type: 'date', value: (r) => r.started_at, width: 175 },
+  { id: 'email', title: 'Person', value: (r) => r.email, width: 180, hidden: !admin },
+  { id: 'project', title: 'Project', value: (r) => r.project, width: 115 },
+  { id: 'model', title: 'Model', value: (r) => r.model, width: 170 },
+  { id: 'provider', title: 'Provider', value: (r) => r.provider, width: 115 },
+  { id: 'outcome', title: 'Result', value: (r) => label(r.outcome), width: 105 },
+  { id: 'input_tokens', title: 'Input', type: 'number', value: (r) => r.input_tokens, width: 80, total: true },
+  { id: 'cache_read_tokens', title: 'From cache', type: 'number', value: (r) => r.cache_read_tokens, width: 105, total: true, hidden: true },
+  { id: 'cache_write_tokens', title: 'To cache', type: 'number', value: (r) => r.cache_write_tokens, width: 95, hidden: true },
+  { id: 'output_tokens', title: 'Output', type: 'number', value: (r) => r.output_tokens, width: 80, total: true },
+  { id: 'cost_nanousd', title: 'Cost', type: 'price', value: (r) => r.cost_nanousd, width: 85, total: true },
+  { id: 'billing', title: 'Billing', value: (r) => label(r.billing), width: 110, hidden: true },
+  { id: 'duration_ms', title: 'Duration', type: 'time', value: (r) => r.duration_ms, width: 90 },
+  { id: 'first_byte_ms', title: 'First words', type: 'time', value: (r) => r.first_byte_ms, width: 110, hidden: true },
+  { id: 'requested_model', title: 'Asked for', value: (r) => r.requested_model, width: 190, hidden: true },
+  { id: 'key', title: 'Key', value: (r) => r.key, width: 110, hidden: true },
+  { id: 'tags', title: 'Tags', value: (r) => r.tags.join(', '), width: 130, hidden: true },
+  { id: 'attempts', title: 'Providers tried', type: 'number', value: (r) => r.attempts, width: 130, hidden: true },
+  { id: 'status', title: 'Status code', type: 'number', value: (r) => r.status, width: 110, hidden: true },
+  { id: 'error', title: 'Problem', value: (r) => r.error, width: 200, hidden: true },
+  { id: 'api', title: 'API', value: (r) => r.api, width: 100, hidden: true },
+]
+const totals = computed(() => ({
+  input_tokens: usage.value.input_tokens, cache_read_tokens: usage.value.cache_read_tokens, cache_write_tokens: usage.value.cache_write_tokens,
+  output_tokens: usage.value.output_tokens, cost_nanousd: usage.value.cost_nanousd + usage.value.seat_value_nanousd,
+}))
+const tone = (r: Request) => ({ ok: 'good', error: 'bad', cancelled: '' })[r.outcome]
 
-const outcome = (r: Request) => ({ ok: ['Done', 'good'], error: ['Failed', 'bad'], cancelled: ['Cancelled', ''] })[r.outcome]
-const input = (r: Request) => (r.input_tokens ?? 0) + (r.cache_read_tokens ?? 0) + (r.cache_write_tokens ?? 0)
-const cost = (r: Request) => (r.cost_nanousd === null ? (r.outcome === 'error' ? '–' : 'Unpriced') : exactMoney(r.cost_nanousd))
-
-function details(r: Request): [string, string][] {
-  const rows: [string, string | null][] = [
-    ['Time', new Date(r.started_at).toLocaleString('en-GB')],
-    ['Person', r.email],
-    ['Key', `${r.key}…`],
-    ['Project', r.project],
-    ['Tags', r.tags.join(', ')],
-    ['Asked for', r.requested_model],
-    ['Answered by', `${r.provider}/${r.model}`],
-    ['Providers tried', r.attempts > 1 ? String(r.attempts) : null],
-    ['Problem', r.error && `${r.error} (${r.status})`],
-    ['Input tokens', r.input_tokens === null ? 'Not reported' : count(r.input_tokens)],
-    ['Cached tokens', r.cache_read_tokens ? count(r.cache_read_tokens) : null],
-    ['Tokens written to cache', r.cache_write_tokens ? count(r.cache_write_tokens) : null],
-    ['Output tokens', r.output_tokens === null ? 'Not reported' : count(r.output_tokens)],
-    [r.billing === 'seat' ? 'Subscription value' : 'Cost', cost(r)],
-    ['First words after', r.first_byte_ms === null ? null : seconds(r.first_byte_ms)],
-    ['Finished after', seconds(r.duration_ms)],
+const some = (n: number | null) => (n === null ? 'Not reported' : number(n))
+function details(r: Request): [string, [string, string | null | false][]][] {
+  return [
+    ['Who', [['Person', r.email], ['Key', `${r.key}…`], ['Project', r.project], ['Tags', r.tags.join(', ')]]],
+    ['Answer', [
+      ['Asked for', r.requested_model], ['Answered by', `${r.provider}/${r.model}`], ['Providers tried', r.attempts > 1 && String(r.attempts)],
+      ['Problem', r.error], ['Status code', String(r.status)], ['Streamed', r.streamed ? 'Yes' : 'No'],
+    ]],
+    ['Tokens and cost', [
+      ['Input', some(r.input_tokens)], ['Input from cache', some(r.cache_read_tokens)], ['Written to cache', some(r.cache_write_tokens)], ['Output', some(r.output_tokens)],
+      [r.billing === 'seat' ? 'Subscription value' : 'Cost', r.cost_nanousd === null ? 'No known price' : exactMoney(r.cost_nanousd)],
+    ]],
+    ['Time', [['Started', dateTime(r.started_at)], ['First words after', r.first_byte_ms !== null && seconds(r.first_byte_ms)], ['Finished after', seconds(r.duration_ms)]]],
   ]
-  return rows.filter((row): row is [string, string] => !!row[1])
+}
+const only = (change: Record<string, string>) => {
+  open.value = undefined
+  filters.set(change)
 }
 </script>
 
 <template>
-  <div class="head">
-    <div>
-      <h1>Requests</h1>
-      <p>What was asked of which model, and what it cost. Prompts and answers are not stored.</p>
+  <div class="head"><h1>Requests</h1><Period /></div>
+  <Grid
+    ref="grid" name="Requests" :columns="columns" :load="load" :count="usage.requests" :totals="totals" :fields="fields" :id="(r) => r.id"
+    sort="-started_at" opens @open="open = $event" @refresh="attempt(sumUp)"
+  >
+    <template #tools><button type="button" class="button live" :aria-pressed="live" title="Show new requests as they come in" @click="live = !live"><Radio :size="15" />Live</button></template>
+    <template #cell-outcome="{ row }"><span class="status" :class="tone(row)">{{ label(row.outcome) }}</span></template>
+    <template #empty><h2>No requests</h2><p>Nothing matches this period and these filters.</p></template>
+  </Grid>
+
+  <Modal v-if="open" side title="Request" @close="open = undefined">
+    <p class="status" :class="tone(open)">{{ label(open.outcome) }}</p>
+    <section v-for="[title, rows] in details(open)" :key="title">
+      <h3>{{ title }}</h3>
+      <dl><template v-for="[name, value] in rows.filter((r) => r[1])" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></template></dl>
+    </section>
+    <div class="actions">
+      <button v-if="admin" type="button" class="button" @click="only({ user: open.email })">This person's requests</button>
+      <button type="button" class="button" @click="only({ model: open.model })">Requests to this model</button>
     </div>
-  </div>
-  <div class="filters">
-    <select v-if="choices.email.length" v-model="filter.email" aria-label="Person"><option value="">Everyone</option><option v-for="c in choices.email" :key="c">{{ c }}</option></select>
-    <select v-model="filter.provider" aria-label="Provider"><option value="">All providers</option><option v-for="c in choices.provider" :key="c">{{ c }}</option></select>
-    <select v-model="filter.model" aria-label="Model"><option value="">All models</option><option v-for="c in choices.model" :key="c">{{ c }}</option></select>
-    <select v-model="filter.outcome" aria-label="Result"><option value="">All results</option><option value="ok">Done</option><option value="error">Failed</option><option value="cancelled">Cancelled</option></select>
-  </div>
-
-  <div v-if="rows" class="panel scroll">
-    <table v-if="rows.length">
-      <thead><tr><th>Model</th><th>Person</th><th>Result</th><th class="number">Input</th><th class="number">Output</th><th class="number">Cost</th><th class="number">Time</th><th>When</th></tr></thead>
-      <tbody>
-        <tr v-for="r in rows" :key="r.id" @click="open = r">
-          <td><button class="row">{{ r.model }}</button><small>{{ r.provider }}</small></td>
-          <td>{{ r.email }}<small v-if="r.project">{{ r.project }}</small></td>
-          <td><span class="status" :class="outcome(r)[1]">{{ outcome(r)[0] }}</span></td>
-          <td class="number">{{ r.input_tokens === null ? '–' : count(input(r)) }}</td>
-          <td class="number">{{ r.output_tokens === null ? '–' : count(r.output_tokens) }}</td>
-          <td class="number">{{ cost(r) }}<small v-if="r.billing === 'seat'">subscription</small></td>
-          <td class="number">{{ seconds(r.duration_ms) }}</td>
-          <td class="when">{{ ago(r.started_at) }}</td>
-        </tr>
-      </tbody>
-    </table>
-    <div v-else class="empty"><h2>No requests</h2><p>{{ Object.values(filter).some(Boolean) ? 'Nothing matches these filters.' : 'They show up here as soon as an app uses a Meterhouse key.' }}</p></div>
-  </div>
-  <p v-if="more" class="more"><button class="button" @click="older">Show older requests</button></p>
-
-  <Modal v-if="open" title="Request" @close="open = undefined">
-    <dl><template v-for="[name, value] in details(open)" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></template></dl>
   </Modal>
 </template>
 
 <style scoped>
-tbody tr { cursor: pointer; }
-tbody tr:hover { background: var(--sunken); }
-.row { padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
-.when { white-space: nowrap; }
-.more { margin-top: 16px; text-align: center; }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; }
+.live[aria-pressed='true'] { color: var(--good); }
+section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+dl { display: grid; grid-template-columns: 150px 1fr; gap: 6px 16px; margin-top: 8px; }
 dt { color: var(--ink-2); }
-dd { overflow-wrap: anywhere; }
+dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.actions { margin-top: 20px; }
 </style>

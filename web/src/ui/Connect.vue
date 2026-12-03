@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Route, type Subscription } from '../api'
+import { api, type Model, type Route } from '../api'
 import { attempt } from '../state'
 import Copy from './Copy.vue'
 
@@ -14,15 +14,10 @@ const answer = ref('')
 const busy = ref(false)
 
 attempt(async () => {
-  const [names, routes, seats] = await Promise.all([
-    api<string[]>('models'),
-    api<Route[]>('routes'),
-    api<Subscription[]>('subscriptions'),
-  ])
+  const [all, routes] = await Promise.all([api<Model[]>('models'), api<Route[]>('routes')])
   // Subscriptions are for coding agents, not for a test from a web page.
-  const seat = (target: string) => seats.some((s) => target.startsWith(`${s.name}/`))
-  const hidden = new Set(routes.filter((r) => r.targets.some(seat)).map((r) => r.name))
-  models.value = names.filter((n) => !seat(n) && !hidden.has(n))
+  const usable = all.filter((m) => m.billing !== 'seat').map((m) => m.name)
+  models.value = [...routes.filter((r) => r.targets.every((t) => usable.includes(t))).map((r) => r.name), ...usable]
   model.value = models.value[0] ?? ''
 })
 

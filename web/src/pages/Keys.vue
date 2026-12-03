@@ -1,27 +1,42 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Key, type Person } from '../api'
-import { ago } from '../format'
-import { attempt, state } from '../state'
+import { api, type Key, type Named, type Person } from '../api'
+import { lastMonth } from '../filters'
+import type { Column } from '../grid'
+import { usageColumns } from '../metrics'
+import { attempt, notify, state } from '../state'
 import Connect from '../ui/Connect.vue'
+import Grid from '../ui/Grid.vue'
 import Modal from '../ui/Modal.vue'
 
+type Row = Key & { usage?: Named }
 const admin = state.me?.role === 'admin'
-const keys = ref<Key[]>()
+const keys = ref<Row[]>()
 const people = ref<Person[]>([])
 const creating = ref(false)
 const form = ref({ email: '', project: '' })
 const secret = ref('')
-const revoking = ref<Key>()
+const revoking = ref<Row[]>([])
+const still = computed(() => revoking.value.filter((k) => !k.revoked_at))
 
 const load = async () => {
-  keys.value = await api('keys')
+  const [list, usage] = await Promise.all([api<Key[]>('keys'), api<Named[]>(`usage?by=key&${lastMonth()}`)])
+  keys.value = list.map((k) => ({ ...k, usage: usage.find((u) => u.name === k.prefix) }))
   if (admin) people.value = await api('people')
 }
 attempt(load)
-
-const active = computed(() => keys.value?.filter((k) => !k.revoked_at).reverse())
 const projects = computed(() => [...new Set(keys.value?.map((k) => k.project).filter(Boolean))])
+
+const columns: Column<Row>[] = [
+  { id: 'prefix', title: 'Key', value: (k) => k.prefix, width: 130 },
+  { id: 'email', title: 'Person', value: (k) => k.email, width: 210, filter: admin, hidden: !admin },
+  { id: 'project', title: 'Project', value: (k) => k.project, width: 140, filter: true },
+  { id: 'status', title: 'Status', value: (k) => (k.revoked_at ? 'Revoked' : 'Active'), width: 100, filter: true },
+  ...usageColumns<Row>((k) => k.usage, ['cost', 'requests'], ' (30d)').filter((c) => c.id !== 'last'),
+  { id: 'last_used_at', title: 'Last used', type: 'date', value: (k) => k.last_used_at, width: 170 },
+  { id: 'created_at', title: 'Created', type: 'date', value: (k) => k.created_at, width: 170 },
+  { id: 'revoked_at', title: 'Revoked', type: 'date', value: (k) => k.revoked_at, width: 170, hidden: true },
+]
 
 function start() {
   form.value = { email: state.me!.email, project: '' }
@@ -33,40 +48,30 @@ const create = () => attempt(async () => {
   await load()
 })
 const revoke = () => attempt(async () => {
-  await api(`keys/${revoking.value!.prefix}`, 'DELETE')
-  revoking.value = undefined
-  await load()
+  const list = still.value
+  revoking.value = []
+  try {
+    for (const k of list) await api(`keys/${k.prefix}`, 'DELETE')
+    notify(`Revoked ${list.length} ${list.length === 1 ? 'key' : 'keys'}`)
+  } finally {
+    await load()
+  }
 })
 </script>
 
 <template>
   <div class="head">
-    <div>
-      <h1>Keys</h1>
-      <p>One key per app makes it easy to see what each one uses, and to switch one off.</p>
-    </div>
+    <h1>Keys</h1>
     <button class="button main" @click="start">Create a key</button>
   </div>
 
-  <div v-if="active" class="panel scroll">
-    <table v-if="active.length">
-      <thead><tr><th>Key</th><th v-if="admin">Person</th><th>Project</th><th>Created</th><th>Last used</th><th /></tr></thead>
-      <tbody>
-        <tr v-for="k in active" :key="k.prefix">
-          <td><code>{{ k.prefix }}…</code></td>
-          <td v-if="admin">{{ k.email }}</td>
-          <td>{{ k.project ?? '–' }}</td>
-          <td>{{ ago(k.created_at) }}</td>
-          <td>{{ ago(k.last_used_at) }}</td>
-          <td class="end"><button class="link" @click="revoking = k">Revoke</button></td>
-        </tr>
-      </tbody>
-    </table>
-    <div v-else class="empty">
-      <h2>No keys yet</h2>
-      <p>Your apps need one to use Meterhouse.</p>
-    </div>
-  </div>
+  <Grid name="Keys" :columns="columns" :rows="keys" :id="(k) => k.prefix" sort="-created_at" selectable @refresh="attempt(load)">
+    <template #selected="{ rows }"><button class="button danger" @click="revoking = rows">Revoke</button></template>
+    <template #cell-prefix="{ row }"><code>{{ row.prefix }}…</code></template>
+    <template #cell-status="{ row }"><span class="status" :class="row.revoked_at ? '' : 'good'">{{ row.revoked_at ? 'Revoked' : 'Active' }}</span></template>
+    <template #cell-requests="{ row }"><RouterLink :to="{ path: '/requests', query: { key: row.prefix } }">{{ (row.usage?.requests ?? 0).toLocaleString('en-US') }}</RouterLink></template>
+    <template #empty><h2>No keys</h2><p>Your apps need one to use Meterhouse. One key per app shows what each one uses.</p></template>
+  </Grid>
 
   <Modal v-if="creating" :title="secret ? 'Your key is ready' : 'Create a key'" @close="creating = false">
     <Connect v-if="secret" :secret="secret" />
@@ -85,12 +90,12 @@ const revoke = () => attempt(async () => {
     </form>
   </Modal>
 
-  <Modal v-if="revoking" title="Revoke this key?" @close="revoking = undefined">
+  <Modal v-if="revoking.length" :title="still.length === 1 ? 'Revoke this key?' : `Revoke ${still.length} keys?`" @close="revoking = []">
     <div class="form">
-      <p>Apps that use <code>{{ revoking.prefix }}…</code> stop working at once. This cannot be undone.</p>
+      <p>Apps that use {{ still.length === 1 ? 'it' : 'them' }} stop working at once. This cannot be undone.</p>
       <div class="actions end">
-        <button class="button" @click="revoking = undefined">Keep it</button>
-        <button class="button danger" @click="revoke">Revoke key</button>
+        <button class="button" @click="revoking = []">Cancel</button>
+        <button class="button danger" :disabled="!still.length" @click="revoke">Revoke</button>
       </div>
     </div>
   </Modal>

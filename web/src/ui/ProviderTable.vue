@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { api, type Provider } from '../api'
+import { ref } from 'vue'
+import { api, type Named, type Provider } from '../api'
+import { label, lastMonth } from '../filters'
+import type { Column } from '../grid'
+import { usageColumns } from '../metrics'
 import { attempt, notify } from '../state'
+import Grid from './Grid.vue'
 import Modal from './Modal.vue'
 
-const providers = ref<Provider[]>([])
+type Row = Provider & { usage?: Named }
+defineProps<{ plain?: boolean }>()
+const providers = ref<Row[]>()
 const editing = ref<Provider | 'new'>()
 const form = ref({ template: 'vllm', name: '', base_url: '', key: '', input: '', output: '' })
 
 async function load() {
-  providers.value = await api('providers')
+  const [list, usage] = await Promise.all([api<Provider[]>('providers'), api<Named[]>(`usage?by=provider&${lastMonth()}`)])
+  providers.value = list.map((p) => ({ ...p, usage: usage.find((u) => u.name === p.name) }))
 }
 attempt(load)
-
-// The order does not depend on the status, so a row stays where it is when its button is pressed.
-const sorted = computed(() => [...providers.value].sort((a, b) =>
-  Number(a.built_in) - Number(b.built_in) || Number(a.billing === 'seat') - Number(b.billing === 'seat') || a.title.localeCompare(b.title)))
 
 function status(p: Provider): [string, string] {
   if (!p.enabled) return ['Off', '']
@@ -24,6 +27,17 @@ function status(p: Provider): [string, string] {
   if (!p.models && p.auth !== 'claude-login') return ['No models found', 'warn']
   return ['Ready', 'good']
 }
+
+const columns: Column<Row>[] = [
+  { id: 'title', title: 'Provider', value: (p) => p.title, width: 260 },
+  { id: 'status', title: 'Status', value: (p) => status(p)[0], width: 130, filter: true },
+  { id: 'billing', title: 'Billing', value: (p) => label(p.billing), width: 120, filter: true },
+  { id: 'models', title: 'Models', type: 'number', value: (p) => (p.problem ? 0 : p.models) || null, width: 90 },
+  ...usageColumns<Row>((p) => p.usage, ['cost', 'requests', 'errors', 'slowest'], ' (30d)'),
+  // The first order does not depend on the status, so a row stays where it is when its button is pressed.
+  { id: 'order', title: '', value: (p) => `${+p.built_in}${+(p.billing === 'seat')}${p.title}`, hidden: true },
+  { id: 'action', title: '', value: () => null, width: 90 },
+]
 
 function edit(p: Provider | 'new') {
   form.value = { template: 'vllm', name: '', base_url: p === 'new' ? '' : p.base_url, key: '', input: '', output: '' }
@@ -46,13 +60,14 @@ function submit() {
     const settings: Record<string, unknown> = { template: f.template, title: f.name, base_url: f.base_url }
     if (f.input && f.output) settings.default_price = { input: Number(f.input), output: Number(f.output) }
     const name = f.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-    if (providers.value.some((x) => x.name === name)) return notify('That name is taken')
+    if (providers.value?.some((x) => x.name === name)) return notify('That name is taken')
     return save(name, settings, f.key || undefined)
   }
   const settings = !p.built_in && !p.in_file && f.base_url !== p.base_url ? { base_url: f.base_url } : {}
   return save(p.name, settings, f.key || undefined)
 }
 
+defineExpose({ add: () => edit('new') })
 const remove = (p: Provider) => attempt(async () => {
   await api(`providers/${p.name}`, 'DELETE')
   editing.value = undefined
@@ -61,26 +76,14 @@ const remove = (p: Provider) => attempt(async () => {
 </script>
 
 <template>
-  <div class="panel">
-    <div class="scroll"><table>
-      <thead><tr><th>Provider</th><th>Status</th><th class="number">Models</th><th><span class="sr">Actions</span></th></tr></thead>
-      <tbody>
-        <tr v-for="p in sorted" :key="p.name">
-          <td>{{ p.title }}<small>{{ p.billing === 'seat' ? 'People use their own subscription' : p.built_in ? p.name : p.base_url }}</small></td>
-          <td><span class="status" :class="status(p)[1]">{{ status(p)[0] }}</span></td>
-          <td class="number">{{ (!p.problem && p.models) || '' }}</td>
-          <td class="end">
-            <button v-if="!p.enabled && !p.in_file" class="button" @click="save(p.name, { enabled: true })">Turn on</button>
-            <button v-else class="button" @click="edit(p)">{{ p.problem ? 'Connect' : 'Edit' }}</button>
-          </td>
-        </tr>
-      </tbody>
-    </table></div>
-    <div class="own">
-      <p>Running vLLM, SGLang or another model server yourself?</p>
-      <button class="button" @click="edit('new')">Add your own server</button>
-    </div>
-  </div>
+  <Grid name="Providers" :columns="plain ? columns.filter((c) => ['title', 'status', 'models', 'order', 'action'].includes(c.id)) : columns" :rows="providers" :id="(p) => p.name" sort="order" :plain="plain" @refresh="attempt(load)">
+    <template #cell-title="{ row }">{{ row.title }} <span v-if="!row.built_in" class="faint">{{ row.base_url }}</span></template>
+    <template #cell-status="{ row }"><span class="status" :class="status(row)[1]">{{ status(row)[0] }}</span></template>
+    <template #cell-action="{ row }">
+      <button v-if="!row.enabled && !row.in_file" class="link" @click="save(row.name, { enabled: true })">Turn on</button>
+      <button v-else class="link" @click="edit(row)">{{ row.problem ? 'Connect' : 'Edit' }}</button>
+    </template>
+  </Grid>
 
   <Modal v-if="editing" :title="editing === 'new' ? 'Add your own server' : editing.title" @close="editing = undefined">
     <form class="form" @submit.prevent="submit">
@@ -122,10 +125,7 @@ const remove = (p: Provider) => attempt(async () => {
 </template>
 
 <style scoped>
-.sr { position: absolute; clip-path: inset(50%); }
-.own { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--line); background: var(--sunken); border-radius: 0 0 var(--radius) var(--radius); }
 fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; padding: 0; border: 0; }
 legend { margin-bottom: 8px; padding: 0; font-weight: 500; }
 fieldset small { grid-column: 1 / -1; }
-@media (max-width: 720px) { .number { display: none; } }
 </style>
