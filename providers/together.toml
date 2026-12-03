@@ -1,0 +1,16 @@
+title = "Together AI"
+base_url = "https://api.together.ai/v1"
+auth = "bearer"
+key_env = "TOGETHER_API_KEY"
+
+[endpoints]
+chat = "/chat/completions"
+messages = "/messages"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"
+input = "/pricing/input"
+output = "/pricing/output"
+cache_read = "/pricing/cached_input"
+per_tokens = 1_000_000

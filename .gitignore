@@ -1,0 +1,6 @@
+/target
+/dist
+/dev
+secrets.env
+.DS_Store
+.env

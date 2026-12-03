@@ -1,0 +1,50 @@
+# The full stack in containers:   docker compose up -d
+# With a domain and HTTPS:        DOMAIN=ai.example.com docker compose --profile https up -d
+#
+# Optional: provider keys in .env (OPENROUTER_API_KEY=...), settings in config/meterhouse.toml.
+
+services:
+  meterhouse:
+    build: .
+    image: meterhouse
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["${LISTEN:-127.0.0.1:4100}:4100"]
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: postgres://meterhouse:meterhouse@db/meterhouse
+    volumes: ["./config:/config:ro"]
+    # Lets settings reach model servers on this computer as http://host.docker.internal:PORT
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [default, private]
+
+  # Only Meterhouse can reach the database.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: meterhouse
+      POSTGRES_PASSWORD: meterhouse
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: pg_isready -U meterhouse
+      interval: 3s
+      retries: 20
+    networks: [private]
+
+  # Gets and renews the certificate. The domain must point to this server, with ports 80 and 443 open.
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to meterhouse:4100
+    ports: ["80:80", "443:443"]
+    volumes: ["certificates:/data"]
+
+networks:
+  private: { internal: true }
+
+volumes:
+  data:
+  certificates:

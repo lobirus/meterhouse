@@ -1,0 +1,52 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env: { POSTGRES_PASSWORD: dev }
+        ports: ["5499:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.86 --profile minimal -c clippy && rustup default 1.86
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+        env: { METERHOUSE_TEST_DATABASE: "postgres://postgres:dev@127.0.0.1:5499" }
+
+  # A version tag such as v0.1.0 builds the downloads and publishes them.
+  downloads:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { target: macos, runner: macos-latest }
+          - { target: linux, runner: ubuntu-latest }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: install/build.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.target }}", path: "dist/*.tar.gz" }
+
+  release:
+    needs: downloads
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz install/install.sh --title "$GITHUB_REF_NAME" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

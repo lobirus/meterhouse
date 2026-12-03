@@ -1,0 +1,12 @@
+# Template for your own SGLang server. Set base_url in meterhouse.toml.
+title = "SGLang"
+auth = "none"
+reasoning_field = "reasoning_content"
+
+[endpoints]
+chat = "/chat/completions"
+responses = "/responses"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"

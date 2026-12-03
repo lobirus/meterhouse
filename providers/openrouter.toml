@@ -1,0 +1,20 @@
+title = "OpenRouter"
+base_url = "https://openrouter.ai/api/v1"
+auth = "bearer"
+key_env = "OPENROUTER_API_KEY"
+reports_cost = true
+
+[endpoints]
+chat = "/chat/completions"
+messages = "/messages"
+responses = "/responses"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"
+input = "/pricing/prompt"
+output = "/pricing/completion"
+cache_read = "/pricing/input_cache_read"
+cache_write = "/pricing/input_cache_write"
+tiers = "/pricing/overrides"
+per_tokens = 1

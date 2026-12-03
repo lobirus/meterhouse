@@ -1,0 +1,3 @@
+# Your own settings stay out of git.
+*
+!.gitignore

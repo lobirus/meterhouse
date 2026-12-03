@@ -1,0 +1,285 @@
+//! Runs the real program against a fake provider and a real PostgreSQL.
+//!
+//! METERHOUSE_TEST_DATABASE=postgres://postgres:dev@127.0.0.1:5499 cargo test
+
+use std::{
+    process::{Child, Command, Output, Stdio},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Router,
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode, Uri},
+    response::{IntoResponse, Response},
+};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use sqlx::{Connection, Executor};
+
+#[derive(Clone)]
+struct Seen {
+    path: String,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+type Log = Arc<Mutex<Vec<Seen>>>;
+
+fn sse(body: &str) -> Response {
+    ([("content-type", "text/event-stream")], body.to_string()).into_response()
+}
+
+/// Paths say how the fake provider should behave.
+async fn fake(State(log): State<Log>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let path = uri.path().to_string();
+    let request: Value = serde_json::from_slice(&body).unwrap_or_default();
+    log.lock().unwrap().push(Seen { path: path.clone(), headers, body });
+    match path.as_str() {
+        "/listed/models" => {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            axum::Json(json!({"data": [{"id": "bare-name"}]})).into_response()
+        }
+        "/down/chat" => (StatusCode::SERVICE_UNAVAILABLE, "{}").into_response(),
+        "/slow/chat" => {
+            let first = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
+            let stream = futures_util::stream::iter([Ok::<_, std::io::Error>(first)]).chain(futures_util::stream::pending());
+            ([("content-type", "text/event-stream")], axum::body::Body::from_stream(stream)).into_response()
+        }
+        "/ok/chat" if request["stream"] == true => sse(concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":100}}\n\n",
+            "data: [DONE]\n\n"
+        )),
+        "/ok/chat" | "/listed/chat" => axum::Json(json!({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 100}})).into_response(),
+        "/claude/messages" => {
+            let body = concat!(
+                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n",
+                "event: ping\ndata: {\"type\":\"ping\"}\n\n",
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+                "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\n",
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            );
+            let mut r = sse(body);
+            r.headers_mut().insert("anthropic-ratelimit-unified-status", "allowed".parse().unwrap());
+            r
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+struct Gateway {
+    url: String,
+    config: std::path::PathBuf,
+    process: Child,
+    log: Log,
+    key: String,
+    http: reqwest::Client,
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(self.config.parent().unwrap());
+    }
+}
+
+fn meterhouse(config: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_meterhouse")).env("METERHOUSE_CONFIG", config).args(args).output().unwrap()
+}
+
+impl Gateway {
+    async fn start(name: &str) -> Self {
+        let server = std::env::var("METERHOUSE_TEST_DATABASE").expect("set METERHOUSE_TEST_DATABASE");
+        let db = format!("mh_test_{name}");
+        let mut admin = sqlx::PgConnection::connect(&format!("{server}/postgres")).await.unwrap();
+        admin.execute(format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)").as_str()).await.unwrap();
+        admin.execute(format!("CREATE DATABASE {db}").as_str()).await.unwrap();
+
+        let log = Log::default();
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", upstream.local_addr().unwrap());
+        let app = Router::new().fallback(fake).with_state(log.clone());
+        tokio::spawn(async move { axum::serve(upstream, app).await.unwrap() });
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("{db}_{port}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("meterhouse.toml");
+        let server_table = |name: &str, path: &str, extra: &str| {
+            format!("[providers.{name}]\ntemplate = \"generic\"\nbase_url = \"{up}/{path}\"\nendpoints.chat = \"/chat\"\n{extra}\n")
+        };
+        let text = [
+            format!("listen = \"127.0.0.1:{port}\"\n[routes]\nsafe = [\"down/m\", \"priced/m\"]\n"),
+            server_table("priced", "ok", "auth = \"bearer\"\nkey_env = \"FAKE_KEY\"\ndefault_price = { input = 1.0, output = 10.0 }"),
+            server_table("unpriced", "ok", ""),
+            server_table("down", "down", ""),
+            server_table("slow", "slow", ""),
+            server_table("listed", "listed", ""),
+            format!("[providers.claude-seat]\nenabled = true\nbase_url = \"{up}/claude\"\n"),
+            format!("[providers.anthropic]\nbase_url = \"{up}/claude\"\nkey_env = \"FAKE_KEY\"\n"),
+            "[providers.openai]\nenabled = false\n[providers.openrouter]\nenabled = false\n".into(),
+        ];
+        std::fs::write(&config, text.join("\n")).unwrap();
+        std::fs::write(dir.join("secrets.env"), format!("DATABASE_URL={server}/{db}\nFAKE_KEY=org-secret\n")).unwrap();
+
+        let process = Command::new(env!("CARGO_BIN_EXE_meterhouse"))
+            .env("METERHOUSE_CONFIG", &config)
+            .arg("serve")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let url = format!("http://127.0.0.1:{port}");
+        let http = reqwest::Client::new();
+        for _ in 0..100 {
+            if http.get(format!("{url}/healthz")).send().await.is_ok_and(|r| r.status().is_success()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let out = meterhouse(&config, &["key", "create", "Anna@Example.com", "--project", "web"]);
+        let key = String::from_utf8(out.stdout).unwrap().trim().to_string();
+        assert!(key.starts_with("mh-"), "{}", String::from_utf8_lossy(&out.stderr));
+        Self { url, config, process, log, key, http }
+    }
+
+    fn post(&self, path: &str, body: Value) -> reqwest::RequestBuilder {
+        self.http.post(format!("{}{path}", self.url)).json(&body)
+    }
+
+    async fn chat(&self, model: &str, stream: bool) -> reqwest::Response {
+        let body = json!({"model": model, "stream": stream, "messages": [{"role": "user", "content": "x"}]});
+        self.post("/v1/chat/completions", body).bearer_auth(&self.key).send().await.unwrap()
+    }
+
+    /// Provider requests, without the model lists fetched in the background.
+    fn seen(&self) -> Vec<Seen> {
+        self.log.lock().unwrap().iter().filter(|s| !s.path.ends_with("/models")).cloned().collect()
+    }
+
+    /// Usage by a grouping, once `requests` records have been written.
+    async fn usage(&self, by: &str, requests: i64) -> Vec<Value> {
+        for _ in 0..50 {
+            let out = meterhouse(&self.config, &["usage", "--by", by, "--json"]);
+            let rows: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+            if rows.iter().map(|r| r["requests"].as_i64().unwrap()).sum::<i64>() >= requests {
+                return rows;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("usage was never recorded");
+    }
+}
+
+#[tokio::test]
+async fn openai_client_streams_and_is_billed() {
+    let g = Gateway::start("openai").await;
+    let text = g.chat("priced/m", true).await.text().await.unwrap();
+    assert!(text.contains("hel") && text.ends_with("data: [DONE]\n\n"));
+    assert!(!text.contains("prompt_tokens"), "the client did not ask for usage");
+    assert_eq!(g.chat("unpriced/m", false).await.status(), 200);
+
+    let sent: Value = serde_json::from_slice(&g.seen()[0].body).unwrap();
+    assert_eq!((&sent["model"], &sent["stream_options"]["include_usage"]), (&json!("m"), &json!(true)));
+    assert_eq!(g.seen()[0].headers["authorization"], "Bearer org-secret");
+
+    let rows = g.usage("provider", 2).await;
+    let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap().clone();
+    // 1000 tokens at $1 and 100 at $10 per million: $0.002
+    assert_eq!((&row("priced")["cost_nanousd"], &row("priced")["unpriced"]), (&json!(2_000_000), &json!(0)));
+    assert_eq!((&row("unpriced")["input_tokens"], &row("unpriced")["unpriced"]), (&json!(1000), &json!(1)));
+    assert_eq!(g.usage("user", 2).await[0]["name"], "anna@example.com");
+    assert_eq!(g.usage("project", 2).await[0]["name"], "web");
+}
+
+#[tokio::test]
+async fn anthropic_client_can_use_an_openai_server() {
+    let g = Gateway::start("anthropic").await;
+    let body = json!({"model": "priced/m", "max_tokens": 9, "stream": true, "messages": [{"role": "user", "content": "x"}]});
+    let r = g.post("/v1/messages", body).header("x-api-key", &g.key).header("x-meterhouse-tags", "b, a").send().await.unwrap();
+    let text = r.text().await.unwrap();
+    let order = ["message_start", "content_block_start", "\"hel\"", "\"lo\"", "content_block_stop", "end_turn", "message_stop"];
+    let mut at = 0;
+    for part in order {
+        at += text[at..].find(part).unwrap_or_else(|| panic!("{part} missing or out of order in {text}"));
+    }
+    assert!(text.contains("\"input_tokens\":1000"));
+    let mut tags: Vec<_> = g.usage("tag", 2).await.iter().map(|r| r["name"].clone()).collect();
+    tags.sort_by_key(|t| t.to_string());
+    assert_eq!(tags, ["a", "b"]);
+}
+
+#[tokio::test]
+async fn a_claude_login_reaches_anthropic_and_nobody_else() {
+    let g = Gateway::start("seat").await;
+    let login = "Bearer sk-ant-oat01-person";
+    let send = |body: &'static str| {
+        g.http
+            .post(format!("{}/v1/messages?beta=true", g.url))
+            .header("authorization", login)
+            .header("x-meterhouse-key", &g.key)
+            .header("anthropic-beta", "oauth-2025-04-20,other")
+            .header("x-app", "cli")
+            .header("cookie", "private=1")
+            .body(body)
+            .send()
+    };
+    // Odd spacing on purpose: the body must arrive byte for byte.
+    let body = r#"{ "model":"claude-opus-5-5",  "stream":true, "system":[{"type":"text","text":"a"}], "x":1.0 }"#;
+    let r = send(body).await.unwrap();
+    assert_eq!(r.headers()["anthropic-ratelimit-unified-status"], "allowed");
+    assert!(r.text().await.unwrap().contains("event: ping"));
+
+    let seen = g.seen().pop().unwrap();
+    assert_eq!(seen.body, body.as_bytes());
+    assert_eq!(seen.headers["authorization"], login);
+    assert_eq!(seen.headers["anthropic-beta"], "oauth-2025-04-20,other");
+    assert_eq!(seen.headers["x-app"], "cli");
+    for private in ["x-meterhouse-key", "cookie", "x-api-key"] {
+        assert!(!seen.headers.contains_key(private), "{private} was forwarded");
+    }
+
+    // The same login aimed at other providers stays here.
+    for body in [
+        r#"{"model":"unpriced/m","messages":[]}"#,
+        r#"{"model":"priced/m","messages":[]}"#,
+        r#"{"model":"anthropic/claude-opus-5-5","messages":[]}"#,
+    ] {
+        send(body).await.unwrap().text().await.unwrap();
+        let seen = g.seen().pop().unwrap();
+        assert!(!format!("{:?}", seen.headers).contains("sk-ant-oat"), "login leaked to {}", seen.path);
+        assert!(!format!("{:?}", seen.headers).contains("mh-"), "key leaked to {}", seen.path);
+    }
+
+    // Opus 5.5 at $4 and $20 per million: worth $0.006, but nobody is billed for it.
+    let rows = g.usage("provider", 4).await;
+    let seat = rows.iter().find(|r| r["name"] == "claude-seat").unwrap();
+    assert_eq!((&seat["cost_nanousd"], &seat["seat_value_nanousd"]), (&json!(0), &json!(6_000_000)));
+}
+
+#[tokio::test]
+async fn failures_are_handled() {
+    let g = Gateway::start("failures").await;
+    assert_eq!(g.chat("bare-name", false).await.status(), 200, "model lists are loaded before the first request");
+    // A route moves on to the next provider.
+    let r = g.chat("safe", false).await;
+    assert_eq!((r.status().as_u16(), r.headers()["x-meterhouse-served-by"].to_str().unwrap()), (200, "priced/m"));
+
+    // A client that leaves mid-answer is recorded, with its cost unknown rather than zero.
+    let mut r = g.chat("slow/m", true).await;
+    r.chunk().await.unwrap();
+    drop(r);
+    let rows = g.usage("provider", 3).await;
+    assert_eq!(rows.iter().find(|r| r["name"] == "slow").unwrap()["unpriced"], 1);
+
+    assert_eq!(g.chat("nothing", false).await.status(), 404);
+    assert_eq!(g.post("/v1/chat/completions", json!({})).bearer_auth("mh-wrong").send().await.unwrap().status(), 401);
+    let out = meterhouse(&g.config, &["key", "revoke", &g.key[..11]]);
+    assert!(out.status.success());
+    assert_eq!(g.chat("priced/m", false).await.status(), 401, "revoked keys stop at once");
+}

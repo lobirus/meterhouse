@@ -1,0 +1,10 @@
+# Template for any server that speaks the OpenAI protocol. Set base_url in meterhouse.toml.
+title = "OpenAI-compatible server"
+auth = "none"
+
+[endpoints]
+chat = "/chat/completions"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"

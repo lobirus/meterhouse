@@ -1,0 +1,21 @@
+# Meterhouse settings. Provider keys belong in secrets.env, next to this file.
+# Restart Meterhouse after changing either file.
+
+# Use "0.0.0.0:4100" to accept other computers. Put HTTPS in front of it outside a private network.
+listen = "127.0.0.1:4100"
+
+# Your own model server. The template can be "vllm", "sglang" or "generic".
+# [providers.gpu1]
+# template = "vllm"
+# base_url = "http://10.0.0.5:8000/v1"
+# default_price = { input = 0.10, output = 0.40 }   # dollars per million tokens, if you want on-prem cost
+
+# A name people can ask for, and the models to try in order.
+# [routes]
+# coder = ["gpu1/deepseek-ai/DeepSeek-V4-Flash", "openrouter/deepseek/deepseek-v4-flash"]
+
+# Let people use their own subscriptions. Read "Seat subscriptions" in PLAN.md first.
+# [providers.claude-seat]
+# enabled = true
+# [providers.opencode-go]
+# enabled = true

@@ -1,0 +1,12 @@
+# Verda's managed endpoints. For your own Verda container, add a provider with template = "vllm" or "sglang".
+title = "Verda"
+base_url = "https://inference.verda.com/v1"
+auth = "bearer"
+key_env = "VERDA_INFERENCE_API_KEY"
+
+[endpoints]
+chat = "/chat/completions"
+messages = "/messages"
+
+[catalog]
+url = "/models"

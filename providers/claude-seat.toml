@@ -1,0 +1,13 @@
+# Each person's own Claude subscription, through Claude Code's own sign-in.
+# The login is forwarded unchanged to Anthropic and never stored. Read "Seat subscriptions" in PLAN.md before enabling.
+title = "Claude subscription"
+enabled = false
+base_url = "https://api.anthropic.com/v1"
+auth = "claude-login"
+billing = "seat"
+model_prefixes = ["claude-"]
+prices_from = "anthropic"
+
+[endpoints]
+messages = "/messages"
+count_tokens = "/messages/count_tokens"

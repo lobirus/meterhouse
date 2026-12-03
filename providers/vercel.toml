@@ -1,0 +1,18 @@
+title = "Vercel AI Gateway"
+base_url = "https://ai-gateway.vercel.sh/v1"
+auth = "bearer"
+key_env = "AI_GATEWAY_API_KEY"
+
+[endpoints]
+chat = "/chat/completions"
+messages = "/messages"
+responses = "/responses"
+embeddings = "/embeddings"
+
+[catalog]
+url = "/models"
+input = "/pricing/input"
+output = "/pricing/output"
+cache_read = "/pricing/input_cache_read"
+cache_write = "/pricing/input_cache_write"
+per_tokens = 1
