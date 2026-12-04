@@ -31,6 +31,7 @@ const seat = (p: Provider) => ['sign-in', 'claude-login'].includes(p.auth)
 function status(p: Provider): [string, string] {
   if (!p.enabled) return ['Off', '']
   if (p.problem) return ['Needs a key', '']
+  if (p.failing) return ['Keeps failing', 'bad']
   // A server that answers always lists at least one model.
   if (p.models === 0 && !p.tools && p.auth !== 'claude-login') return ['No models found', 'warn']
   return ['Ready', 'good']

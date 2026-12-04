@@ -5,7 +5,7 @@ import { api, type Request, type Usage } from '../api'
 import { label, useReport } from '../filters'
 import { dateTime, exactMoney, number, seconds } from '../format'
 import type { Column } from '../grid'
-import { nothing } from '../metrics'
+import { filled, nothing } from '../metrics'
 import { attempt, is } from '../state'
 import Conversation from '../ui/Conversation.vue'
 import Drawer from '../ui/Drawer.vue'
@@ -38,7 +38,7 @@ onUnmounted(() => clearInterval(timer))
 const wide = !is('user')
 // These names are also how the server sorts.
 const columns: Column<Request>[] = [
-  { id: 'started_at', title: 'Time', type: 'date', value: (r) => r.started_at, width: 175 },
+  { id: 'started_at', title: 'Time', type: 'date', value: (r) => r.started_at, width: 135 },
   { id: 'email', title: 'Person', value: (r) => r.email, width: 180, hidden: !wide },
   { id: 'team', title: 'Team', value: (r) => r.team, width: 120, hidden: true },
   { id: 'project', title: 'Project', value: (r) => r.project, width: 115 },
@@ -55,6 +55,8 @@ const columns: Column<Request>[] = [
   { id: 'first_byte_ms', title: 'First words', type: 'time', value: (r) => r.first_byte_ms, width: 110, hidden: true },
   { id: 'requested_model', title: 'Asked for', value: (r) => r.requested_model, width: 190, hidden: true },
   { id: 'key', title: 'Key', value: (r) => r.key, width: 110, hidden: true },
+  { id: 'app', title: 'App', value: (r) => r.app, width: 130, hidden: true },
+  { id: 'session', title: 'Conversation', value: (r) => r.session, width: 130, hidden: true },
   { id: 'tags', title: 'Tags', value: (r) => r.tags.join(', '), width: 130, hidden: true },
   { id: 'attempts', title: 'Providers tried', type: 'number', value: (r) => r.attempts, width: 130, hidden: true },
   { id: 'status', title: 'Status code', type: 'number', value: (r) => r.status, width: 110, hidden: true },
@@ -67,10 +69,11 @@ const totals = computed(() => ({
 }))
 const tone = (r: Request) => ({ ok: 'good', error: 'bad', cancelled: '' })[r.outcome]
 
+const inputOf = (r: Request) => r.parts!.reduce((a, b) => a + b, 0)
 const some = (n: number | null) => (n === null ? 'Not reported' : number(n))
 function details(r: Request): [string, [string, string | null | false][]][] {
   return [
-    ['Who', [['Person', r.email], ['Team', r.team], ['Key', `${r.key}…`], ['Project', r.project], ['Tags', r.tags.join(', ')]]],
+    ['Who', [['Person', r.email], ['Team', r.team], ['Key', `${r.key}…`], ['Project', r.project], ['App', r.app], ['Conversation', r.session], ['Tags', r.tags.join(', ')]]],
     ['Answer', [
       ['Asked for', r.requested_model], ['Answered by', `${r.provider}/${r.model}`], ['Providers tried', r.attempts > 1 && String(r.attempts)],
       ['Problem', r.error], ['Status code', String(r.status)], ['Streamed', r.streamed ? 'Yes' : 'No'], ['From memory', r.cached && 'Yes'],
@@ -101,19 +104,26 @@ function details(r: Request): [string, [string, string | null | false][]][] {
       <h3>{{ title }}</h3>
       <dl><template v-for="[name, value] in rows.filter((r) => r[1])" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></template></dl>
     </section>
+    <section v-if="open.parts">
+      <h3>What filled the input</h3>
+      <dl class="parts"><template v-for="(n, name) in filled(open.parts)" :key="name"><dt>{{ name }}</dt><dd><span class="meter"><i :style="{ width: `${(n / Math.max(1, inputOf(open))) * 100}%` }" /></span>{{ number(n) }}</dd></template></dl>
+    </section>
     <Conversation v-if="open.kept" :id="open.id" :key="open.id" />
     <div class="actions">
       <button v-if="wide" type="button" class="button" @click="filters.set({ user: open.email })">This person's requests</button>
       <button type="button" class="button" @click="filters.set({ model: open.model })">Requests to this model</button>
+      <button v-if="open.session" type="button" class="button" @click="filters.set({ session: open.session! })">This conversation</button>
     </div>
   </Drawer>
 </template>
 
 <style scoped>
-.live[aria-pressed='true'] { color: var(--good); }
+.live[aria-pressed='true'] svg { color: var(--good); }
 section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 dl { display: grid; grid-template-columns: 150px 1fr; gap: 6px 16px; margin-top: 8px; }
 dt { color: var(--ink-2); }
 dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.parts dd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.parts .meter { width: 101px; }
 .actions { margin-top: 20px; }
 </style>

@@ -53,7 +53,7 @@ onUnmounted(() => {
 <style scoped>
 aside { position: relative; height: 100%; max-width: 100vw; border-left: 1px solid var(--line); background: var(--surface); }
 aside:focus { outline: none; }
-.box { height: 100%; padding: 18px 20px 32px; overflow-y: auto; }
+.box { height: 100%; padding: 20px 24px 32px; overflow-y: auto; }
 .edge { position: absolute; z-index: 1; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
 .edge::after { content: ''; position: absolute; inset: 0 3px; }
 .edge:hover::after, .edge:active::after, .edge:focus-visible::after { background: var(--accent); }
@@ -61,6 +61,5 @@ aside:focus { outline: none; }
 .top { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 h2 { font-size: 16px; overflow-wrap: anywhere; }
 .top .icon { flex: none; margin: -2px -4px 0 0; }
-@media (max-width: 1100px) { aside { box-shadow: var(--shadow); } }
 @media (max-width: 860px) { aside { width: 100vw !important; border: 0; } .edge { display: none; } }
 </style>

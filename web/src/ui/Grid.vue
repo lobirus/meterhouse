@@ -234,7 +234,7 @@ const save = (kind: 'xlsx' | 'csv') => attempt(async () => {
 </script>
 
 <template>
-  <div class="grid panel" :class="{ roomy: state.preferences.roomy, busy }">
+  <div class="grid panel" :class="{ roomy: state.preferences.roomy, busy, narrow: room < 760 }">
     <div v-if="!plain" class="tools">
       <template v-if="picked.size && $slots.selected">
         <strong>{{ picked.size.toLocaleString('en-US') }} selected</strong>
@@ -242,7 +242,7 @@ const save = (kind: 'xlsx' | 'csv') => attempt(async () => {
         <button type="button" class="link" @click="picked.clear()">Clear</button>
       </template>
       <h2 v-else-if="outside">{{ name }}</h2>
-      <FilterBar v-else :fields="fields ?? localFields" :placeholder="`Search ${name.toLowerCase()}`" />
+      <FilterBar v-else :fields="fields ?? localFields" :column="!!fields" :placeholder="`Search ${name.toLowerCase()}`" />
       <div class="right">
         <slot name="tools" />
         <Views v-if="!outside" :name="name" />
@@ -326,15 +326,16 @@ table { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 th, td { height: 34px; padding: 0 12px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface); }
 .roomy td { height: 46px; }
 tbody tr:last-child td { border-bottom: 0; }
-th { position: sticky; z-index: 2; top: 0; padding: 0; background: var(--sunken); color: var(--ink-2); font-size: 12px; font-weight: 600; text-align: left; }
-th button { display: flex; align-items: center; gap: 4px; width: 100%; height: 100%; padding: 0 12px; border: 0; background: none; font-weight: 600; text-align: left; cursor: pointer; user-select: none; }
+th { position: sticky; z-index: 2; top: 0; padding: 0; color: var(--ink-2); font-size: 12px; font-weight: 500; text-align: left; }
+th button { display: flex; align-items: center; gap: 4px; width: 100%; height: 100%; padding: 0 12px; border: 0; background: none; font-weight: 500; text-align: left; cursor: pointer; user-select: none; }
 th button span { overflow: hidden; text-overflow: ellipsis; }
 th button:hover, th[aria-sort] { color: var(--ink); }
 th.number button { justify-content: flex-end; }
 th.before { box-shadow: inset 2px 0 var(--accent); }
 th.after { box-shadow: inset -2px 0 var(--accent); }
 th.dragged button, .column.dragged { opacity: 0.45; }
-.edge { position: absolute; top: 8px; right: 0; bottom: 8px; width: 9px; border-right: 1px solid var(--line-2); cursor: col-resize; touch-action: none; }
+.edge { position: absolute; top: 8px; right: 0; bottom: 8px; width: 9px; border-right: 1px solid #0000; cursor: col-resize; touch-action: none; }
+th:hover .edge { border-color: var(--line-2); }
 .edge:hover { border-right: 2px solid var(--accent); }
 .pinned { position: sticky; z-index: 1; }
 th.pinned, th.end { z-index: 3; }
@@ -342,10 +343,14 @@ td.pinned:not(.check), th.pinned:not(.check) { box-shadow: 1px 0 var(--line); }
 .check { padding: 0 0 0 12px; }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
 .end { position: sticky; right: 0; text-align: right; box-shadow: -1px 0 var(--line); }
+td :deep(code) { font: inherit; }
+td :deep(a) { color: inherit; }
+td :deep(.link) { color: var(--ink-2); font-weight: 500; }
+tr:hover td :deep(.link), td :deep(.link:focus-visible) { color: var(--ink); }
 .opens { cursor: pointer; }
-tbody tr:hover td { background: var(--hover); }
-tbody tr.on td { background: var(--accent-wash); }
-tfoot td { position: sticky; z-index: 2; bottom: 0; border-top: 1px solid var(--line-2); border-bottom: 0; background: var(--sunken); font-weight: 600; }
+tbody tr:hover td { background: var(--fill); }
+tbody tr.on td { background: var(--fill-2); }
+tfoot td { position: sticky; z-index: 2; bottom: 0; border-top: 1px solid var(--line-2); border-bottom: 0; font-weight: 600; }
 .busy tbody { opacity: 0.55; }
 .pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .pages label { display: flex; align-items: center; gap: 6px; margin-left: auto; }
@@ -355,10 +360,11 @@ tfoot td { position: sticky; z-index: 2; bottom: 0; border-top: 1px solid var(--
 .column.before { box-shadow: inset 0 2px var(--accent); }
 .column.after { box-shadow: inset 0 -2px var(--accent); }
 .grip { touch-action: none; }
+/* The icons say enough. */
+.narrow .tools .right :deep(.menu > .button) { width: 32px; padding: 0; gap: 0; font-size: 0; }
 @media (max-width: 720px) {
   .tools > .bar { flex: 1 1 100%; }
-  /* The icons say enough. */
-  .tools .right :deep(.button) { width: 40px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
+  .narrow .tools .right :deep(.menu > .button) { width: 44px; }
 }
 .column label { display: flex; flex: 1; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
 .foot { position: sticky; bottom: -6px; background: var(--surface); display: flex; justify-content: space-between; gap: 16px; margin-top: 6px; padding: 10px 8px 6px; border-top: 1px solid var(--line); }

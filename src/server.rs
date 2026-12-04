@@ -43,6 +43,8 @@ pub struct App {
     pub health: Health,
     pub meters: Arc<Meters>,
     pub cache: Cache,
+    /// A newer version of Meterhouse, if there is one.
+    pub update: Mutex<Option<String>>,
     pub sessions: mcp::Sessions,
     pub telemetry: Telemetry,
     pub http: reqwest::Client,
@@ -67,6 +69,7 @@ impl App {
             health: Health::default(),
             meters: Arc::default(),
             cache: Cache::default(),
+            update: Mutex::default(),
             sessions: Default::default(),
             telemetry,
             http: http_client()?,

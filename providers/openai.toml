@@ -5,6 +5,7 @@ key_env = "OPENAI_API_KEY"
 model_prefixes = ["gpt-", "o1", "o3", "o4", "text-embedding-"]
 max_tokens_field = "max_completion_tokens"
 reasoning_effort = true
+models_dev = "openai"
 
 [endpoints]
 realtime = "/realtime"

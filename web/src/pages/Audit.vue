@@ -26,9 +26,10 @@ const actions: Record<string, string> = {
   'PUT providers/{name}': 'Changed a provider', 'DELETE providers/{name}': 'Removed a provider', 'PUT routes/{name}': 'Changed a model name',
   'POST subscriptions/{name}': 'Started a provider sign-in', 'DELETE subscriptions/{name}': 'Ended a provider sign-in',
   'PUT prompts/{name}': 'Changed a prompt', 'DELETE prompts/{name}': 'Removed a prompt',
-  'PUT settings/{name}': 'Changed settings', 'POST settings/{name}/test': 'Tested settings', 
+  'PUT settings/{name}': 'Changed settings', 'POST settings/{name}/test': 'Tested settings',
   'POST scim/v2/Users': 'Added a person', 'PUT scim/v2/Users/{id}': 'Changed a person', 'PATCH scim/v2/Users/{id}': 'Changed a person', 'DELETE scim/v2/Users/{id}': 'Disabled a person',
   'POST forgot': 'Asked for a new password',
+  'POST tools/{name}/sign-in': 'Started signing in to a server', 'POST tools/sign-in': 'Signed in to a server', 'DELETE tools/{name}/sign-in': 'Signed out of a server',
 }
 const action = (e: AuditEntry) => {
   if (e.details.worked === false) return 'Failed to sign in'
@@ -38,7 +39,7 @@ const action = (e: AuditEntry) => {
 const target = (e: AuditEntry) => decodeURIComponent(e.target.split('/')[1] ?? '') || String(e.details.email || e.details.name || e.details.title || e.details.kind || '')
 
 const columns: Column<AuditEntry>[] = [
-  { id: 'at', title: 'Time', type: 'date', value: (e) => e.at, width: 175 },
+  { id: 'at', title: 'Time', type: 'date', value: (e) => e.at, width: 135 },
   { id: 'who', title: 'Who', value: (e) => e.who, width: 220, filter: true },
   { id: 'action', title: 'What they did', value: action, width: 220, filter: true },
   { id: 'target', title: 'To', value: target, width: 220 },

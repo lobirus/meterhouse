@@ -24,6 +24,7 @@ const sections: Section[] = [
       { id: 'public_url', title: 'Address', placeholder: 'https://ai.example.com', help: 'Links in emails and setup instructions use it.' },
       { id: 'time_zone', title: 'Time zone', type: 'select', choices: Object.fromEntries(['', 'UTC', ...zones].map((z) => [z, z || 'UTC (default)'])), help: 'Days, weeks and months of budgets and reports start here.' },
       { id: 'keep_days', title: 'Delete requests and the audit log after (days)', type: 'number', start: 0, help: '0 keeps them for good. Usage and cost of deleted requests disappear too.' },
+      { id: 'check_updates', title: 'Say when there is a new version', type: 'check', start: true, help: 'Asks GitHub once a day.' },
     ],
   },
   {
@@ -145,10 +146,10 @@ const test = async () => {
 <style scoped>
 .split { display: grid; grid-template-columns: 180px minmax(0, 620px); gap: 20px; align-items: start; }
 nav { display: grid; gap: 2px; }
-nav a { padding: 7px 10px; border-radius: var(--radius); color: var(--ink-2); font-weight: 500; text-decoration: none; }
-nav a:hover { background: var(--hover); color: var(--ink); }
-nav a[aria-current] { background: var(--accent-wash); color: var(--accent); }
-.card { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+nav a { padding: 6px 10px; border-radius: var(--radius); color: var(--ink-2); font-weight: 500; text-decoration: none; }
+nav a:hover { background: var(--fill); color: var(--ink); }
+nav a[aria-current] { background: var(--fill-2); color: var(--ink); }
+.card { padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 @media (max-width: 760px) {
   .split { grid-template-columns: minmax(0, 1fr); }
   nav { display: flex; flex-wrap: wrap; }

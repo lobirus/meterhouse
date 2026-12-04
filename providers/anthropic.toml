@@ -5,6 +5,7 @@ key_env = "ANTHROPIC_API_KEY"
 model_prefixes = ["claude-"]
 # Current Claude models reject sampling settings, so they are left out when an OpenAI request is translated.
 drop_params = ["temperature", "top_p"]
+models_dev = "anthropic"
 
 [endpoints]
 messages = "/messages"

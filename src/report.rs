@@ -19,6 +19,12 @@ pub struct Filter {
     provider: Vec<String>,
     model: Vec<String>,
     target: Vec<String>,
+    /// The model name that was asked for.
+    asked: Vec<String>,
+    /// The program that asked.
+    app: Vec<String>,
+    /// The conversation.
+    session: Vec<String>,
     key: Vec<String>,
     tag: Vec<String>,
     /// Calls to tools only count when they are asked for.
@@ -58,6 +64,8 @@ pub struct Metrics {
     pub cache_read_tokens: i64,
     pub cache_write_tokens: i64,
     pub output_tokens: i64,
+    /// See `RequestRow`.
+    pub parts: Vec<i64>,
     /// Money owed to providers, in billionths of a dollar.
     pub cost_nanousd: i64,
     /// What seat usage would have cost at API prices.
@@ -108,6 +116,10 @@ pub struct RequestRow {
     pub outcome: String,
     pub error: Option<String>,
     pub attempts: i16,
+    pub app: Option<String>,
+    pub session: Option<String>,
+    /// About how many input tokens were instructions, definitions of tools, their results, and messages.
+    pub parts: Option<Vec<i64>>,
     /// The answer came from memory.
     pub cached: bool,
     /// Its text can be read.
@@ -123,7 +135,7 @@ pub struct RequestRow {
 
 /// What a `RequestRow` needs from `TABLES`.
 pub const ROW: &str = "r.id, r.started_at, u.email, t.name AS team, p.name AS project, k.prefix AS key, r.tags, r.api, r.requested_model,
-    r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.cached,
+    r.provider, r.model, r.billing, r.streamed, r.status, r.outcome, r.error, r.attempts, r.app, r.session, r.parts, r.cached,
     EXISTS (SELECT FROM texts x WHERE x.request_id = r.id) AS kept, r.input_tokens,
     r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.cost_nanousd, r.first_byte_ms, r.duration_ms";
 
@@ -133,6 +145,7 @@ const METRICS: &str = "count(*) AS requests,
     coalesce(sum(r.cache_read_tokens), 0)::bigint AS cache_read_tokens,
     coalesce(sum(r.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     coalesce(sum(r.output_tokens), 0)::bigint AS output_tokens,
+    ARRAY[coalesce(sum(r.parts[1]), 0), coalesce(sum(r.parts[2]), 0), coalesce(sum(r.parts[3]), 0), coalesce(sum(r.parts[4]), 0)]::bigint[] AS parts,
     coalesce(sum(r.cost_nanousd) FILTER (WHERE r.billing = 'metered'), 0)::bigint AS cost_nanousd,
     coalesce(sum(r.cost_nanousd) FILTER (WHERE r.billing = 'seat'), 0)::bigint AS seat_value_nanousd,
     count(*) FILTER (WHERE r.cost_nanousd IS NULL AND r.outcome <> 'error') AS unpriced,
@@ -146,6 +159,8 @@ pub const TABLES: &str = "FROM requests r JOIN users u ON u.id = r.user_id JOIN 
 
 const TEAM: &str = "coalesce(t.name, '(none)')";
 const PROJECT: &str = "coalesce(p.name, '(none)')";
+const APP: &str = "coalesce(r.app, '(none)')";
+const SESSION: &str = "coalesce(r.session, '(none)')";
 const ERROR: &str = "coalesce(r.error, '(none)')";
 const TARGET: &str = "r.provider || '/' || r.model";
 const TAGS: &str = "CASE WHEN r.tags = '{}' THEN ARRAY['(none)'] ELSE r.tags END";
@@ -160,6 +175,9 @@ fn grouping(by: &str) -> Result<(&'static str, String)> {
         "model" => "r.model",
         "provider" => "r.provider",
         "target" => TARGET,
+        "asked" => "r.requested_model",
+        "app" => APP,
+        "session" => SESSION,
         "key" => "k.prefix",
         "billing" => "r.billing",
         "api" => "r.api",
@@ -205,6 +223,9 @@ impl Filter {
             ("r.provider", &self.provider),
             ("r.model", &self.model),
             (TARGET, &self.target),
+            ("r.requested_model", &self.asked),
+            (APP, &self.app),
+            (SESSION, &self.session),
             ("k.prefix", &self.key),
             ("r.api", &self.api),
             ("r.billing", &self.billing),
@@ -220,7 +241,7 @@ impl Filter {
         if let Some(text) = self.search.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             q.push(
                 " AND strpos(lower(concat_ws(' ', u.email, t.name, p.name, k.prefix, r.requested_model, r.provider, r.model,
-                    r.error, array_to_string(r.tags, ' '))), lower(",
+                    r.app, r.session, r.error, array_to_string(r.tags, ' '))), lower(",
             );
             q.push_bind(text).push(")) > 0");
         }
@@ -279,7 +300,7 @@ pub async fn requests(db: &PgPool, filter: &Filter, page: &Page, scope: Scope) -
         "project" => "p.name",
         "key" => "k.prefix",
         "started_at" | "tags" | "api" | "requested_model" | "provider" | "model" | "billing" | "streamed" | "status" | "outcome"
-        | "error" | "attempts" | "input_tokens" | "cache_read_tokens" | "cache_write_tokens" | "output_tokens"
+        | "error" | "attempts" | "app" | "session" | "input_tokens" | "cache_read_tokens" | "cache_write_tokens" | "output_tokens"
         | "cost_nanousd" | "first_byte_ms" | "duration_ms" => &format!("r.{column}"),
         _ => bail!("cannot sort by {column:?}"),
     };

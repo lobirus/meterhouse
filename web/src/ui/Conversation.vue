@@ -68,8 +68,8 @@ const show = () => attempt(async () => {
 <style scoped>
 section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .button { margin-top: 8px; }
-article { margin-top: 10px; padding: 8px 10px; border-left: 3px solid var(--line-2); background: var(--sunken); }
-article.user, article.answer { border-color: var(--accent); }
+article { margin-top: 8px; padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+article.answer { background: var(--fill); }
 h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; text-transform: capitalize; color: var(--ink-2); }
 pre { max-height: 320px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

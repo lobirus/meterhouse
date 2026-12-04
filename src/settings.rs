@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use sqlx::types::Json;
 
 use crate::{
-    config::{Config, Files, Saved, SavedProvider},
+    config::{Config, Files, Price, Saved, SavedProvider},
     options::SAVED,
     routing::Route,
     rules::Rule,
@@ -94,9 +94,35 @@ pub async fn change_provider(
     if let Some(key) = key.map(str::trim) {
         provider.key = Some(key.to_string()).filter(|k| !k.is_empty());
     }
-    let provider = provider.clone();
+    save_provider(store, &files, &saved, name).await
+}
+
+/// Sets what a model costs, or goes back to the price that is known.
+pub async fn set_price(store: &Store, path: &Path, name: &str, model: &str, price: Option<Price>) -> Result<()> {
+    let files = Files::read(path).await?;
+    let mut saved = load(store).await?;
+    if files.config(&saved)?.providers.get(name).with_context(|| format!("there is no provider named {name:?}"))?.in_file {
+        bail!("{name} is set in {}. Change it there", path.display());
+    }
+    let provider = saved.providers.entry(name.into()).or_default();
+    let models = provider.settings.entry("models").or_insert_with(|| toml::Table::new().into());
+    let models = models.as_table_mut().context("models must be a table")?;
+    match price {
+        Some(price) => {
+            let mut price = toml::Table::try_from(price)?;
+            // The higher prices for long prompts belonged to the price that was known.
+            price.insert("tiers".into(), toml::Value::Array(vec![]));
+            models.insert(model.into(), price.into())
+        }
+        None => models.remove(model),
+    };
+    save_provider(store, &files, &saved, name).await
+}
+
+async fn save_provider(store: &Store, files: &Files, saved: &Saved, name: &str) -> Result<()> {
     // A mistake is reported now, before it can reach the running gateway.
-    files.config(&saved)?;
+    files.config(saved)?;
+    let provider = saved.providers[name].clone();
     sqlx::query(
         "INSERT INTO saved_providers (name, settings, key) VALUES ($1, $2, $3)
          ON CONFLICT (name) DO UPDATE SET settings = excluded.settings, key = excluded.key",

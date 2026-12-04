@@ -14,6 +14,9 @@ interface Preferences {
   theme?: 'light' | 'dark'
   smallMenu?: boolean
   roomy?: boolean
+  /** The column with filters is open, and these of them. */
+  filters?: boolean
+  facets?: string[]
   /** How wide the panel for details is. */
   panel?: number
   grids?: Record<string, Arrangement>
@@ -23,14 +26,14 @@ interface Preferences {
 export const state = reactive({
   me: null as Me | null, setup: false, version: '', loaded: false,
   /** What the button for single sign-on says, if there is one. */
-  sso: null as string | null, passwords: true, email: false, notice: '', preferences: {} as Preferences,
+  sso: null as string | null, passwords: true, email: false, update: null as string | null, notice: '', preferences: {} as Preferences,
 })
 
 /** Whether the person has one of these roles. */
 export const is = (...roles: Role[]) => !!state.me && roles.includes(state.me.role)
 
 export async function loadMe() {
-  Object.assign(state, await api<Pick<typeof state, 'me' | 'setup' | 'version' | 'preferences' | 'sso' | 'passwords' | 'email'>>('me'), { loaded: true })
+  Object.assign(state, await api<Pick<typeof state, 'me' | 'setup' | 'version' | 'preferences' | 'sso' | 'passwords' | 'email' | 'update'>>('me'), { loaded: true })
   saved = JSON.stringify(state.preferences)
 }
 

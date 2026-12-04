@@ -28,7 +28,7 @@ const columns: Column<Row>[] = [
   { id: 'name', title: 'Prompt', value: (p) => p.name, width: 200 },
   { id: 'version', title: 'Version', type: 'number', value: (p) => p.version, width: 90 },
   { id: 'text', title: 'Text', value: (p) => p.text, width: 340 },
-  { id: 'at', title: 'Changed', type: 'date', value: (p) => p.at, width: 170 },
+  { id: 'at', title: 'Changed', type: 'date', value: (p) => p.at, width: 135 },
   { id: 'who', title: 'By', value: (p) => p.who, width: 180, filter: true },
   ...usageColumns<Row>((p) => p.usage, ['requests', 'cost'], ' (30d)'),
 ]
@@ -88,5 +88,5 @@ const remove = () => attempt(async () => {
 
 <style scoped>
 h3 + * { margin-top: 8px; }
-[aria-current='true'] { background: var(--accent-wash); }
+[aria-current='true'] { background: var(--fill-2); }
 </style>

@@ -20,7 +20,7 @@ pub struct Options {
     pub archive: Archive,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct General {
     /// The address people use, when it differs from `listen`.
@@ -29,6 +29,14 @@ pub struct General {
     pub time_zone: String,
     /// Requests and the audit log are deleted after this many days. 0 keeps them.
     pub keep_days: i32,
+    /// Asks GitHub once a day whether there is a newer version.
+    pub check_updates: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self { public_url: String::new(), time_zone: String::new(), keep_days: 0, check_updates: true }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

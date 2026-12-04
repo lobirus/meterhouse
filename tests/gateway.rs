@@ -775,6 +775,54 @@ async fn rules_limit_people_and_protect_data() {
 }
 
 #[tokio::test]
+async fn requests_show_who_asked_and_what_filled_them() {
+    let g = Gateway::with("shape", r#"
+        [routes.sight]
+        targets = ["echo/m", "priced/m"]
+        when = ["any", "pictures"]
+        [[rules]]
+        kind = "guard"
+        title = "Private"
+        models = ["echo/*"]
+        find = ["email"]
+    "#).await;
+    let out = meterhouse(&g.config, &["setup"]);
+    let admin = join(&g, &String::from_utf8(out.stdout).unwrap(), "boss@example.com").await;
+
+    assert_eq!(g.chat("sight", false).await.status(), 200);
+    let picture = json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]);
+    let body = json!({"model": "sight", "messages": [{"role": "system", "content": "x".repeat(400)}, {"role": "user", "content": picture}]});
+    let ask = g.post("/v1/chat/completions", body).bearer_auth(&g.key).header("x-title", "Support bot").header("x-session-id", "s1");
+    assert_eq!(ask.send().await.unwrap().status(), 200);
+    assert_eq!(g.seen().iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["/echo/chat", "/ok/chat"]);
+    let body = json!({"model": "echo/m", "messages": [{"role": "user", "content": "mail ana@example.com"}]});
+    assert_eq!(g.post("/v1/chat/completions", body).bearer_auth(&g.key).send().await.unwrap().status(), 200);
+
+    g.usage("user", 3).await;
+    let found = admin.get("requests?session=s1&app=Support%20bot&asked=sight").await;
+    let parts: Vec<i64> = serde_json::from_value(found[0]["parts"].clone()).unwrap();
+    assert!(parts.iter().sum::<i64>().abs_diff(1000) < 4 && parts[0] > parts[3] && parts[1] == 0, "{parts:?}");
+    let from = "from=2020-01-01T00:00:00Z";
+    for (by, name, count) in [("app", "Support bot", 1), ("session", "s1", 1), ("asked", "sight", 2), ("tag", "guardrail:Private", 1)] {
+        let rows = admin.get(&format!("usage?by={by}&{from}")).await;
+        let row = rows.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("{by}: {rows}"));
+        assert_eq!(row["requests"], count, "{by}");
+    }
+
+    // A price of one's own counts from the next request on.
+    let settings = json!({"template": "vllm", "base_url": format!("{}/ok", g.up)});
+    assert_eq!(admin.send("PUT", "providers/gpu1", json!({"settings": settings})).await.0, 200);
+    let price = json!({"input": 2.0, "output": 10.0, "cache_read": 2.0, "cache_write": 2.0});
+    for (model, price, status) in [("gpu1/m", &price, 200), ("priced/m", &price, 400), ("nobody/m", &price, 400), ("gpu1/m", &json!({"input": -1.0, "output": 1.0}), 400)] {
+        assert_eq!(admin.send("PUT", "prices", json!({"model": model, "price": price})).await.0, status, "{model} {price}");
+    }
+    assert_eq!(g.chat("gpu1/m", false).await.status(), 200);
+    g.usage("user", 4).await;
+    assert_eq!(admin.get("requests?provider=gpu1").await[0]["cost_nanousd"], 3_000_000);
+    assert_eq!(admin.send("PUT", "prices", json!({"model": "gpu1/m", "price": null})).await.0, 200);
+}
+
+#[tokio::test]
 async fn tools_follow_rules_and_keys_can_manage() {
     let rules = r#"
         [[rules]]

@@ -6,7 +6,7 @@ import { api, type Key, type Model, type Person } from '../api'
 import { is } from '../state'
 
 /** Jumps to a page, person, key or model from anywhere. */
-const props = defineProps<{ pages: { path: string; title: string }[] }>()
+const props = defineProps<{ pages: { path: string; title: string }[]; small?: boolean }>()
 const router = useRouter()
 const dialog = ref<HTMLDialogElement>()
 const text = ref('')
@@ -50,23 +50,30 @@ const mac = navigator.platform.startsWith('Mac')
 </script>
 
 <template>
-  <button type="button" class="find" @click="open"><Search :size="15" /><span>Find a page, person, key or model</span><kbd>{{ mac ? '⌘' : 'Ctrl ' }}K</kbd></button>
-  <dialog ref="dialog" aria-label="Find" @pointerdown.self="dialog?.close()">
-    <input v-model="text" type="search" placeholder="Find a page, person, key or model" aria-label="Find" autofocus @input="at = 0" @keydown.down.prevent="at = Math.min(at + 1, found.length - 1)" @keydown.up.prevent="at = Math.max(at - 1, 0)" @keydown.enter.prevent="go(found[at])" />
-    <button v-for="(f, i) in found" :key="f.kind + f.title" type="button" class="item" :class="{ on: i === at }" @click="go(f)"><span>{{ f.title }}</span><small>{{ f.kind }}</small></button>
-    <p v-if="!found.length" class="quiet">Nothing found</p>
-  </dialog>
+  <button type="button" class="find" :class="{ small }" title="Find a page, person, key or model" @click="open"><Search :size="16" /><span>Find</span><kbd>{{ mac ? '⌘' : 'Ctrl ' }}K</kbd></button>
+  <Teleport to="body">
+    <dialog ref="dialog" aria-label="Find" @pointerdown.self="dialog?.close()">
+      <input v-model="text" type="search" placeholder="Find a page, person, key or model" aria-label="Find" autofocus @input="at = 0" @keydown.down.prevent="at = Math.min(at + 1, found.length - 1)" @keydown.up.prevent="at = Math.max(at - 1, 0)" @keydown.enter.prevent="go(found[at])" />
+      <div class="list">
+        <button v-for="(f, i) in found" :key="f.kind + f.title" type="button" class="item" :class="{ on: i === at }" @click="go(f)"><span>{{ f.title }}</span><small>{{ f.kind }}</small></button>
+        <p v-if="!found.length" class="quiet">Nothing found</p>
+      </div>
+    </dialog>
+  </Teleport>
 </template>
 
 <style scoped>
-.find { display: flex; align-items: center; gap: 8px; width: min(440px, 100%); height: 30px; padding: 0 10px; border: 1px solid rgb(255 255 255 / 0.16); border-radius: var(--radius); background: rgb(255 255 255 / 0.08); color: rgb(255 255 255 / 0.72); text-align: left; cursor: pointer; }
-.find:hover { background: rgb(255 255 255 / 0.13); }
-.find span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-kbd { margin-left: auto; font: 11px var(--mono); }
-dialog { width: min(560px, calc(100vw - 24px)); margin-top: 12vh; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
-dialog::backdrop { background: rgb(10 16 25 / 0.5); }
-input { margin-bottom: 6px; }
+.find { display: flex; flex: none; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface); color: var(--ink-2); text-align: left; cursor: pointer; transition: border-color var(--ease); }
+.find:hover { border-color: var(--ink-3); }
+.find svg { flex: none; }
+kbd { margin-left: auto; color: var(--ink-3); font: inherit; font-size: 12px; }
+@media (min-width: 861px) { .small :is(span, kbd) { display: none; } }
+dialog { width: min(560px, calc(100vw - 24px)); margin-top: 12vh; padding: 0; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface); color: var(--ink); overflow: hidden; }
+dialog::backdrop { background: var(--backdrop); }
+dialog input:not([type='x']) { min-height: 48px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-size: 16px; outline: none; }
+.list { padding: 4px; }
+.item { padding: 0 12px; }
 .item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item.on { background: var(--accent-wash); }
-p { padding: 10px; }
+.item.on { background: var(--fill-2); }
+p { padding: 12px; }
 </style>

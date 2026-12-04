@@ -7,7 +7,7 @@ export interface Key {
 }
 export interface Usage {
   requests: number; errors: number; input_tokens: number; cache_read_tokens: number; cache_write_tokens: number
-  output_tokens: number; cost_nanousd: number; seat_value_nanousd: number; unpriced: number
+  output_tokens: number; parts: number[]; cost_nanousd: number; seat_value_nanousd: number; unpriced: number
   p50_ms: number; p95_ms: number; first_byte_ms: number | null; last_used_at: string
 }
 export interface Named extends Usage { name: string }
@@ -16,6 +16,7 @@ export interface Request {
   id: number; started_at: string; email: string; team: string | null; project: string | null; key: string; tags: string[]; api: string; streamed: boolean
   requested_model: string; provider: string; model: string; billing: 'metered' | 'seat'
   status: number; outcome: 'ok' | 'error' | 'cancelled'; error: string | null; attempts: number; cached: boolean; kept: boolean
+  app: string | null; session: string | null; parts: number[] | null
   input_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null
   output_tokens: number | null; cost_nanousd: number | null; first_byte_ms: number | null; duration_ms: number
 }
@@ -23,7 +24,7 @@ export interface Provider {
   name: string; title: string; base_url: string; billing: 'metered' | 'seat'
   auth: 'none' | 'bearer' | 'x-api-key' | 'api-key' | 'sign-in' | 'claude-login'
   enabled: boolean; pass: boolean; tools: boolean; built_in: boolean; in_file: boolean; key_in_file: boolean; has_key: boolean
-  problem: string | null; models: number | null
+  problem: string | null; failing: boolean; models: number | null
 }
 export interface Prompt { name: string; version: number; text: string; who: string; at: string }
 export interface ToolServer {
@@ -32,9 +33,18 @@ export interface ToolServer {
   own_account: boolean; signed_in: boolean
   tools: { name: string; description?: string; inputSchema?: { properties?: Record<string, { type?: string; description?: string }> } }[]
 }
-export interface Model { name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null }
+export interface Price { input: number; output: number; cache_read: number | null; cache_write: number | null }
+export interface Model {
+  name: string; provider: string; billing: Provider['billing']; input_price: number | null; output_price: number | null
+  price: Price | null; tiers: (Price & { min_prompt_tokens: number })[] | null; own_price: boolean; failing: boolean
+  facts: {
+    description: string | null; release_date: string | null; status: string | null; reasoning: boolean; tool_call: boolean; open_weights: boolean
+    limit: { context: number; output: number }; modalities: { input: string[]; output: string[] }
+  } | null
+}
+export type When = 'any' | 'short' | 'long' | 'pictures' | 'tools' | 'thinking'
 export interface Route {
-  name: string; targets: string[]; pick: 'order' | 'balance' | 'fastest' | 'cheapest'; weights: number[]; timeout: number | null; in_file: boolean
+  name: string; targets: string[]; pick: 'order' | 'balance' | 'fastest' | 'cheapest'; weights: number[]; when?: When[]; timeout: number | null; in_file: boolean
 }
 export interface Team { id: number; name: string; people: number; created_at: string }
 export interface AuditEntry { id: number; at: string; who: string; action: string; target: string; details: Record<string, unknown>; address: string | null }

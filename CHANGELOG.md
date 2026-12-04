@@ -1,5 +1,15 @@
 # Changelog
 
+## Not released yet
+
+- **New look** for the console, calmer and with more room for numbers.
+- See usage by app and conversation, and what fills the input of requests: instructions, tools, their results or messages.
+- All filters in a column beside the list, with the number of requests for each choice.
+- A model name can have a model for pictures, long requests, short questions, tools or hard thinking.
+- Models show how much they can read, what they understand and when they came out. Set a price of your own for any of them.
+- Requests that a guardrail changed or stopped are marked, and rules show how often they acted.
+- Administrators are told about new versions. Turn it off under Settings.
+
 ## 0.3.0 (4 December 2026)
 
 - **Budgets and limits** for teams, people, projects and keys, in dollars, tokens or requests. **Allowed and blocked models.**

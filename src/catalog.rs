@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -28,6 +28,38 @@ struct Market {
 #[derive(Deserialize)]
 struct MarketModel {
     cost: Option<MarketCost>,
+    #[serde(flatten)]
+    facts: Facts,
+}
+
+/// What a model can do.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Facts {
+    description: Option<String>,
+    release_date: Option<String>,
+    /// Such as `deprecated`.
+    status: Option<String>,
+    reasoning: bool,
+    tool_call: bool,
+    open_weights: bool,
+    limit: Size,
+    modalities: Kinds,
+}
+
+/// The most tokens it takes.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Size {
+    context: i64,
+    output: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Kinds {
+    input: Vec<String>,
+    output: Vec<String>,
 }
 
 /// Dollars per million tokens. Some models have no price per token.
@@ -62,6 +94,7 @@ impl MarketCost {
 pub struct ModelList {
     fetched: RwLock<HashMap<String, Models>>,
     market: RwLock<HashMap<String, Models>>,
+    facts: RwLock<AllFacts>,
 }
 
 impl ModelList {
@@ -73,31 +106,41 @@ impl ModelList {
         loop {
             let config = app.config();
             wait.values_mut().for_each(|minutes| *minutes = minutes.saturating_sub(1));
-            let wants_prices = config.providers.values().any(|p| p.models_dev.is_some() && p.problem().is_none());
-            if wants_prices && wait.get(MARKET).is_none_or(|m| *m == 0) {
-                match market(&app.http).await {
-                    Ok(prices) => {
-                        *app.models.market.write().unwrap() = prices;
-                        wait.insert(MARKET.into(), 360);
-                    }
-                    Err(error) => tracing::warn!(error = format!("{error:#}"), "no prices from models.dev"),
-                }
-            }
+            let wants_prices = config.providers.values().any(|p| p.models_dev.is_some() && p.problem().is_none())
+                && wait.get(MARKET).is_none_or(|m| *m == 0);
             let due = config.providers.iter().filter_map(|(name, provider)| {
                 let idle = provider.problem().is_some() || wait.get(name).is_some_and(|m| *m > 0);
                 let catalog = provider.catalog.as_ref().filter(|_| !idle)?;
-                Some(async move { (name, fetch(provider, catalog, &app.http).await) })
-            });
-            for (name, result) in join_all(due.collect::<Vec<_>>()).await {
-                match result {
-                    Ok(models) => {
-                        tracing::info!(provider = name, models = models.len(), "model list updated");
-                        app.models.fetched.write().unwrap().insert(name.clone(), models);
-                        wait.insert(name.clone(), 60);
+                Some(async move {
+                    match fetch(provider, catalog, &app.http).await {
+                        Ok(models) => {
+                            tracing::info!(provider = name, models = models.len(), "model list updated");
+                            app.models.fetched.write().unwrap().insert(name.clone(), models);
+                            Some((name.clone(), 60))
+                        }
+                        Err(error) => {
+                            tracing::warn!(provider = name, error = format!("{error:#}"), "no model list");
+                            None
+                        }
                     }
-                    Err(error) => tracing::warn!(provider = name, error = format!("{error:#}"), "no model list"),
+                })
+            });
+            let prices = async {
+                match market(&app.http).await {
+                    Ok((prices, facts)) => {
+                        *app.models.market.write().unwrap() = prices;
+                        *app.models.facts.write().unwrap() = facts;
+                        Some((MARKET.into(), 360))
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = format!("{error:#}"), "no prices from models.dev");
+                        None
+                    }
                 }
-            }
+            };
+            // Each list is used as soon as it is there, so a slow one does not hold up the others.
+            let (lists, prices) = tokio::join!(join_all(due.collect::<Vec<_>>()), async { if wants_prices { prices.await } else { None } });
+            wait.extend(lists.into_iter().flatten().chain(prices));
             if let Some(ready) = ready.take() {
                 let _ = ready.send(());
             }
@@ -122,8 +165,17 @@ impl ModelList {
         names
     }
 
+    pub fn facts(&self, provider: &Provider, model: &str) -> Option<Facts> {
+        let facts = self.facts.read().unwrap();
+        let list = facts.get(provider.models_dev.as_ref()?)?;
+        list.get(model).or_else(|| list.get(model.split_once('/')?.1)).cloned()
+    }
+
     pub fn price(&self, config: &Config, name: &str, model: &str) -> Option<ModelPrice> {
         let provider = config.providers.get(name)?;
+        if let Some(own) = provider.models.get(model) {
+            return Some(own.clone());
+        }
         if let Some(other) = provider.prices_from.as_deref().filter(|o| *o != name) {
             return self.price(config, other, model);
         }
@@ -149,10 +201,17 @@ impl ModelList {
 /// Cannot be the name of a provider.
 const MARKET: &str = "/models.dev";
 
-async fn market(http: &reqwest::Client) -> Result<HashMap<String, Models>> {
+type AllFacts = HashMap<String, HashMap<String, Facts>>;
+
+async fn market(http: &reqwest::Client) -> Result<(HashMap<String, Models>, AllFacts)> {
     let all: HashMap<String, Market> = http.get("https://models.dev/api.json").timeout(Duration::from_secs(60)).send().await?.error_for_status()?.json().await?;
-    let prices = |m: Market| m.models.into_iter().map(|(id, model)| (id, model.cost.and_then(|c| c.all()))).collect();
-    Ok(all.into_iter().map(|(name, m)| (name, prices(m))).collect())
+    let (mut prices, mut facts) = (HashMap::new(), HashMap::new());
+    for (name, market) in all {
+        let known = market.models.iter().map(|(id, model)| (id.clone(), model.facts.clone()));
+        facts.insert(name.clone(), known.collect());
+        prices.insert(name, market.models.into_iter().map(|(id, model)| (id, model.cost.and_then(|c| c.all()))).collect());
+    }
+    Ok((prices, facts))
 }
 
 /// Several keys have spaces or lines between them.

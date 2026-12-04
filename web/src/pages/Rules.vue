@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Find, type Key, type Model, type Person, type Route, type Rule, type Team, type ToolServer } from '../api'
+import { api, type Find, type Key, type Model, type Named, type Person, type Route, type Rule, type Team, type ToolServer } from '../api'
+import { lastMonth } from '../filters'
 import { count } from '../format'
 import type { Column, Option } from '../grid'
 import { attempt, is, notify, state } from '../state'
@@ -13,6 +14,8 @@ const edits = is('admin', 'manager')
 const rules = ref<Rule[]>()
 const openId = ref<number | null>()
 const form = ref<Rule>()
+/** How many requests each guardrail did something to in the last 30 days. */
+const acted = ref(new Map<string, number>())
 const people = ref<Option[]>([])
 const models = ref<Option[]>([])
 
@@ -33,7 +36,9 @@ const finds: Record<Find, string> = {
 const eachOf = { together: 'together', team: 'for each team', person: 'for each person', project: 'for each project', key: 'for each key' }
 
 const load = async () => {
+  const tags = api<Named[]>(`usage?by=tag&${lastMonth()}`)
   rules.value = await api<Rule[]>('rules')
+  acted.value = new Map((await tags).map((t) => [t.name, t.requests]))
 }
 attempt(load)
 if (edits) attempt(async () => {
@@ -71,6 +76,8 @@ function describe(r: Rule): string {
 const named = (who: string) => who.replace(/^(team|project|key):/, (_, kind) => `${kind[0].toUpperCase()}${kind.slice(1)} `).replace('person:', '')
 /** The highest share of the limit that anyone has used. */
 const most = (r: Rule) => (r.kind === 'limit' && r.amount && r.measure !== 'parallel' ? Math.max(0, ...r.used!.map((u) => u.used)) / r.amount : null)
+
+const tag = (r: Rule) => `guardrail:${r.title}`
 
 const columns: Column<Rule>[] = [
   { id: 'title', title: 'Rule', value: (r) => r.title || kinds[r.kind], width: 170 },
@@ -130,7 +137,8 @@ const remove = () => attempt(async () => {
   <Grid name="Rules" :columns="columns" :rows="rules" :id="key" sort="title" opens :current="form?.used ? key(form) : undefined" @open="form?.used && key(form) === key($event) ? (form = undefined) : edit($event)" @refresh="attempt(load)">
     <template #cell-status="{ row }"><span class="status" :class="row.enabled ? 'good' : ''">{{ row.enabled ? 'On' : 'Off' }}</span></template>
     <template #cell-used="{ row }">
-      <span v-if="most(row) !== null" class="used"><span class="meter"><span :class="{ high: most(row)! >= 0.8, full: most(row)! >= 1 }" :style="{ width: `${Math.min(most(row)!, 1) * 100}%` }" /></span>{{ Math.round(most(row)! * 100) }}%</span>
+      <span v-if="most(row) !== null" class="used"><span class="meter"><i :class="most(row)! >= 1 ? 'bad' : most(row)! >= 0.8 ? 'warn' : ''" :style="{ width: `${Math.min(most(row)!, 1) * 100}%` }" /></span>{{ Math.round(most(row)! * 100) }}%</span>
+      <RouterLink v-else-if="row.kind === 'guard' && acted.get(tag(row))" :to="{ path: '/requests', query: { tag: tag(row) } }" title="Requests it did something to in the last 30 days" @click.stop>{{ count(acted.get(tag(row))!) }} times</RouterLink>
       <template v-else>–</template>
     </template>
     <template #empty><h2>No rules</h2><p>{{ edits ? 'Everyone can use every model, without a limit.' : 'You can use every model, without a limit.' }}</p></template>
@@ -208,10 +216,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .checks { display: grid; gap: 6px; }
 legend { margin-bottom: 6px; padding: 0; font-weight: 500; }
 .used { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.meter { flex: 1; height: 6px; border-radius: 3px; background: var(--accent-wash); overflow: hidden; }
-.meter span { display: block; height: 100%; background: var(--accent); }
-.meter .high { background: var(--warn); }
-.meter .full { background: var(--bad); }
+.meter { width: 81px; }
 section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; margin-top: 8px; }
 dd { font-variant-numeric: tabular-nums; }

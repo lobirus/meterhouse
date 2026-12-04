@@ -143,7 +143,7 @@ section { min-height: 180px; padding: 12px 14px; }
 h2 { overflow-wrap: anywhere; }
 .turn { margin-top: 12px; }
 .turn p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.turn.user p { padding: 8px 10px; border-radius: var(--radius); background: var(--accent-wash); }
+.turn.user p { padding: 8px 12px; border-radius: var(--radius); background: var(--fill); }
 .turn small { display: block; margin-top: 4px; }
 .ask { position: sticky; bottom: 0; display: flex; align-items: end; gap: 8px; padding: 10px; }
 </style>

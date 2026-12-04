@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { api } from '../api'
 import { state } from '../state'
 import Copy from '../ui/Copy.vue'
+import Mark from '../ui/Mark.vue'
 
 const emit = defineEmits<{ entered: [path: string] }>()
 const token = location.hash.slice(1)
@@ -35,7 +36,7 @@ async function submit() {
 
 <template>
   <main class="door">
-    <div class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Meterhouse</div>
+    <div class="brand"><Mark />Meterhouse</div>
 
     <template v-if="mode === 'find'">
       <h1>Open your setup link</h1>
@@ -81,8 +82,8 @@ async function submit() {
 </template>
 
 <style scoped>
-.door { display: grid; gap: 16px; width: min(400px, calc(100vw - 32px)); margin: 0 auto; padding: max(48px, 14vh) 0 48px; }
-.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; font-size: 17px; font-weight: 600; }
+.door { display: grid; gap: 16px; width: min(360px, calc(100vw - 32px)); margin: 0 auto; padding: max(48px, 14vh) 0 48px; }
+.brand { display: flex; align-items: center; gap: 8px; margin-bottom: 24px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 h1 + p { margin-top: 6px; }
-.button { min-height: 42px; }
+.button, .field > input { min-height: 38px; }
 </style>

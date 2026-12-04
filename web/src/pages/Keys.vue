@@ -31,17 +31,17 @@ const projects = computed(() => [...new Set(keys.value?.map((k) => k.project).fi
 
 const status = (k: Row) => (k.revoked_at ? 'Revoked' : k.expires_at && new Date(k.expires_at) < new Date() ? 'Expired' : 'Active')
 const columns: Column<Row>[] = [
-  { id: 'prefix', title: 'Key', value: (k) => k.prefix, width: 130 },
-  { id: 'title', title: 'Name', value: (k) => k.title, width: 150 },
+  { id: 'prefix', title: 'Key', value: (k) => k.prefix, width: 110 },
+  { id: 'title', title: 'Name', value: (k) => k.title, width: 125 },
   { id: 'email', title: 'Person', value: (k) => k.email, width: 210, filter: wide, hidden: !wide },
   { id: 'project', title: 'Project', value: (k) => k.project, width: 140, filter: true },
   { id: 'status', title: 'Status', value: status, width: 100, filter: true },
   ...usageColumns<Row>((k) => k.usage, ['cost', 'requests'], ' (30d)').filter((c) => c.id !== 'last'),
-  { id: 'last_used_at', title: 'Last used', type: 'date', value: (k) => k.last_used_at, width: 170 },
-  { id: 'created_at', title: 'Created', type: 'date', value: (k) => k.created_at, width: 170 },
-  { id: 'expires_at', title: 'Expires', type: 'date', value: (k) => k.expires_at, width: 170, hidden: true },
+  { id: 'last_used_at', title: 'Last used', type: 'date', value: (k) => k.last_used_at, width: 135 },
+  { id: 'created_at', title: 'Created', type: 'date', value: (k) => k.created_at, width: 135, hidden: true },
+  { id: 'expires_at', title: 'Expires', type: 'date', value: (k) => k.expires_at, width: 135, hidden: true },
   { id: 'manages', title: 'Manages Meterhouse', value: (k) => (k.manages ? 'Yes' : 'No'), width: 170, filter: true, hidden: true },
-  { id: 'revoked_at', title: 'Revoked', type: 'date', value: (k) => k.revoked_at, width: 170, hidden: true },
+  { id: 'revoked_at', title: 'Revoked', type: 'date', value: (k) => k.revoked_at, width: 135, hidden: true },
 ]
 
 function start() {

@@ -179,7 +179,7 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
     for rule in rules.iter().filter(|r| r.covers(&asked, &target)) {
         match &rule.what {
             What::Guard(guard) => {
-                if let Err((status, problem)) = call.check(guard, &mut body).await {
+                if let Err((status, problem)) = call.check(&rule.title, guard, &mut body).await {
                     call.refuse(status, "guardrail", "");
                     return Err(problem);
                 }
@@ -210,9 +210,12 @@ async fn call(app: &Arc<App>, caller: &Caller, headers: &HeaderMap, name: &str, 
         }
     };
     let received = result.to_string();
-    for guard in std::mem::take(&mut call.guards) {
+    for (title, guard) in std::mem::take(&mut call.guards) {
         let mut parts = texts(&mut result);
         let found = guard::look(&guard, &mut parts, &mut call.hidden.clone());
+        if !found.is_empty() {
+            call.acted(&title);
+        }
         match guard.then {
             _ if found.is_empty() => {}
             Act::Hide => put_back(&mut result, &parts),

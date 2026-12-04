@@ -6,12 +6,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use axum::{
     Json, Router,
     body::Bytes,
     extract::{ConnectInfo, FromRequestParts, Path, State},
-    http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, request::Parts},
     response::{IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
 };
@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     accounts, archive, audit,
-    config::{self, Auth, Billing},
+    config::{self, Auth, Billing, Price},
     mcp, notify, options,
     people::{self, Me, Role},
     prompts, proxy,
@@ -153,6 +153,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/try", post(try_model))
         .route("/api/prompts", get(all_prompts))
         .route("/api/prompts/{name}", put(save_prompt).delete(remove_prompt))
+        .route("/api/prices", put(set_price))
         .route("/api/routes", get(routes))
         .route("/api/routes/{name}", put(set_route))
         .route("/api/subscriptions", get(subscriptions))
@@ -205,11 +206,13 @@ async fn me(State(app): State<Arc<App>>, me: Result<Me, Problem>) -> Reply {
     };
     let config = app.config();
     let sso = &config.options.sso;
+    let me_is_admin = me.as_ref().is_some_and(|me| me.role == Role::Admin);
     Ok(Json(json!({
         "me": me, "setup": setup, "preferences": preferences, "version": env!("CARGO_PKG_VERSION"),
         "sso": sso.is_on().then(|| if sso.title.is_empty() { "your company account" } else { &sso.title }),
         "passwords": !(sso.is_on() && sso.only),
         "email": config.options.email.is_on(),
+        "update": app.update.lock().unwrap().clone().filter(|_| me_is_admin && config.options.general.check_updates),
     })))
 }
 
@@ -391,17 +394,23 @@ async fn requests(State(app): State<Arc<App>>, me: Me, Query(page): Query<Page>,
 /// Every model people can ask for by its full name, with its price per million tokens if it is known.
 async fn models(State(app): State<Arc<App>>, _: Me) -> Reply {
     let config = app.config();
+    let failing = app.health.failing();
     let usable = config.providers.iter().filter(|(_, p)| p.problem().is_none());
     let models = usable.flat_map(|(name, provider)| {
-        let (app, config) = (&app, &config);
+        let (app, config, failing) = (&app, &config, &failing);
         app.models.names(name, provider).into_iter().map(move |model| {
-            let price = app.models.price(config, name, &model).map(|p| p.price);
+            let price = app.models.price(config, name, &model);
             json!({
                 "name": format!("{name}/{model}"),
                 "provider": name,
                 "billing": provider.billing,
-                "input_price": price.map(|p| p.input),
-                "output_price": price.map(|p| p.output),
+                "input_price": price.as_ref().map(|p| p.price.input),
+                "output_price": price.as_ref().map(|p| p.price.output),
+                "price": price.as_ref().map(|p| p.price),
+                "tiers": price.map(|p| p.tiers),
+                "own_price": config.own_prices.contains(&(name.clone(), model.clone())),
+                "facts": app.models.facts(provider, &model),
+                "failing": failing.iter().any(|(p, m)| p == name && *m == model),
             })
         })
     });
@@ -564,12 +573,15 @@ struct ProviderRow<'a> {
     key_in_file: bool,
     has_key: bool,
     problem: Option<String>,
+    /// One of its models keeps failing.
+    failing: bool,
     /// Nothing if it cannot say which ones it has.
     models: Option<usize>,
 }
 
 async fn providers(State(app): State<Arc<App>>, _: Admin) -> Reply {
     let config = app.config();
+    let failing = app.health.failing();
     let rows = config.providers.iter().map(|(name, p)| ProviderRow {
         name,
         title: &p.title,
@@ -584,6 +596,7 @@ async fn providers(State(app): State<Arc<App>>, _: Admin) -> Reply {
         key_in_file: p.key_in_file,
         has_key: p.key.is_some(),
         problem: p.problem(),
+        failing: failing.iter().any(|(provider, _)| provider == name),
         models: Some(app.models.names(name, p).len()).filter(|n| *n > 0 || p.catalog.is_some()),
     });
     Ok(Json(json!(rows.collect::<Vec<_>>())))
@@ -618,7 +631,7 @@ async fn remove_provider(State(app): State<Arc<App>>, _: Admin, Path(name): Path
 async fn try_model(State(app): State<Arc<App>>, me: Me, body: Bytes) -> Result<Response, Problem> {
     let caller = app.store.in_console(me.id, &me.email).await?;
     // A separate task, so usage is still recorded when the browser leaves.
-    Ok(tokio::spawn(proxy::answer(app, Api::Chat, None, caller, HeaderMap::new(), body, true)).await?)
+    Ok(tokio::spawn(proxy::answer(app, Api::Chat, None, caller, HeaderMap::from_iter([(HeaderName::from_static("x-title"), HeaderValue::from_static("Console"))]), body, true)).await?)
 }
 
 async fn all_prompts(State(app): State<Arc<App>>, _: Me) -> Reply {
@@ -679,6 +692,27 @@ async fn finish_tool_sign_in(State(app): State<Arc<App>>, me: Me, Json(back): Js
 
 async fn end_tool_sign_in(State(app): State<Arc<App>>, me: Me, Path(name): Path<String>) -> Reply {
     accounts::end(&app, me.id, &name).await?;
+    DONE
+}
+
+#[derive(Deserialize)]
+struct OwnPrice {
+    /// `provider/model`
+    model: String,
+    /// Nothing goes back to the price that is known.
+    price: Option<Price>,
+}
+
+async fn set_price(State(app): State<Arc<App>>, _: Admin, Json(body): Json<OwnPrice>) -> Reply {
+    let (provider, model) = body.model.split_once('/').context("the model must be provider/model")?;
+    if let Some(price) = &body.price {
+        let all = [Some(price.input), Some(price.output), price.cache_read, price.cache_write, price.cache_write_1h];
+        if all.into_iter().flatten().any(|p| p < 0.0) {
+            return Err(anyhow!("a price cannot be below 0").into());
+        }
+    }
+    settings::set_price(&app.store, &app.settings_path().await, provider, model, body.price).await?;
+    app.reload().await?;
     DONE
 }
 

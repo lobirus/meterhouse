@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::{Auth, Config, Provider},
     server::App,
+    shape::{Shape, When},
 };
 
 /// A provider and its model.
@@ -26,6 +27,9 @@ pub struct Route {
     pub pick: Pick,
     /// How much of the traffic each target gets with `balance`. Missing ones count as 1.
     pub weights: Vec<u32>,
+    /// The requests each target goes first for. Missing ones are for any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<When>,
     /// Try the next target when there is no answer after this many seconds.
     pub timeout: Option<u64>,
 }
@@ -52,6 +56,8 @@ enum Written {
         pick: Pick,
         #[serde(default)]
         weights: Vec<u32>,
+        #[serde(default)]
+        when: Vec<When>,
         timeout: Option<u64>,
     },
 }
@@ -60,7 +66,7 @@ impl From<Written> for Route {
     fn from(written: Written) -> Self {
         match written {
             Written::List(targets) => Self { targets, ..Self::default() },
-            Written::Full { targets, pick, weights, timeout } => Self { targets, pick, weights, timeout },
+            Written::Full { targets, pick, weights, when, timeout } => Self { targets, pick, weights, when, timeout },
         }
     }
 }
@@ -119,14 +125,12 @@ impl Health {
 }
 
 /// The targets in the order to try them. `session` keeps a conversation on one target, where its prompt cache is.
-fn order(app: &App, config: &Config, route: &Route, mut targets: Vec<Target>, session: Option<u64>) -> Vec<Target> {
+fn order(app: &App, config: &Config, route: &Route, mut targets: Vec<Target>, session: Option<u64>, shape: &Shape) -> Vec<Target> {
+    let place = |t: &Target| route.targets.iter().position(|r| r.split_once('/') == Some((&t.0, &t.1)));
     match route.pick {
         Pick::Order => {}
         Pick::Balance => {
-            let weight = |t: &Target| {
-                let at = route.targets.iter().position(|r| r.split_once('/') == Some((&t.0, &t.1)));
-                at.and_then(|i| route.weights.get(i)).copied().unwrap_or(1) as u64
-            };
+            let weight = |t: &Target| place(t).and_then(|i| route.weights.get(i)).copied().unwrap_or(1) as u64;
             let total: u64 = targets.iter().map(weight).sum();
             if total > 0 {
                 let mut at = session.unwrap_or_else(|| rand::rng().random()) % total;
@@ -149,7 +153,14 @@ fn order(app: &App, config: &Config, route: &Route, mut targets: Vec<Target>, se
         }
     }
     // The order stays the same otherwise.
-    targets.sort_by_key(|t| app.health.resting(t));
+    targets.sort_by_key(|t| {
+        let fits = match place(t).and_then(|i| route.when.get(i)).copied().unwrap_or_default() {
+            When::Any => 1,
+            when if shape.is(when) => 0,
+            _ => 2,
+        };
+        (app.health.resting(t), fits)
+    });
     targets
 }
 
@@ -169,6 +180,7 @@ pub fn resolve(
     model: &str,
     has_claude_login: bool,
     session: Option<u64>,
+    shape: &Shape,
 ) -> Result<Vec<Target>, String> {
     let providers = &config.providers;
     let usable = |name: &str| provider(config, name).map(|_| ());
@@ -183,7 +195,7 @@ pub fn resolve(
         let ready: Vec<_> = all.iter().filter(|(p, _)| usable(p).is_ok()).cloned().collect();
         return match ready.is_empty() {
             true => Err(usable(&all[0].0).unwrap_err()),
-            false => Ok(order(app, config, route, ready, session)),
+            false => Ok(order(app, config, route, ready, session, shape)),
         };
     }
     if let Some((name, rest)) = model.split_once('/').filter(|(p, _)| providers.contains_key(*p)) {

@@ -17,6 +17,7 @@ listen = "0.0.0.0:4100"              # only this needs a restart
 public_url = "https://ai.example.com"
 time_zone = "Europe/Budapest"        # where days, weeks and months start
 keep_days = 400                      # delete requests and the audit log after this, 0 keeps them
+check_updates = true                 # ask GitHub once a day, and tell administrators about a new version
 
 # A server of your own. Templates: vllm, sglang, azure, vertex, generic, and mcp for tools.
 [providers.gpu1]
@@ -43,6 +44,8 @@ pass = true                          # also opens the rest of its API, at /pass/
 [routes]
 fast = ["gpu1/deepseek-ai/DeepSeek-V4-Flash", "openai/gpt-5.5-mini"]           # the first that works
 smart = { targets = ["openai/gpt-5.5", "anthropic/claude-opus-5-5"], pick = "balance", weights = [3, 1], timeout = 30 }
+# What each one goes first for: any, short, long, pictures, tools or thinking.
+mixed = { targets = ["openai/gpt-5.5-mini", "google/gemini-3.8-flash"], when = ["any", "pictures"] }
 
 # What people may do. See "Rules" in api.md for every kind.
 [[rules]]

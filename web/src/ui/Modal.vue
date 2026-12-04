@@ -22,9 +22,9 @@ onMounted(() => dialog.value?.showModal())
 </template>
 
 <style scoped>
-dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
-dialog::backdrop { background: rgb(10 16 25 / 0.5); }
-.box { min-height: 100%; padding: 20px; }
+dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: var(--backdrop); }
+.box { min-height: 100%; padding: 24px; }
 .top { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 h2 { font-size: 16px; }
 .top .icon { margin: -2px -4px 0 0; }

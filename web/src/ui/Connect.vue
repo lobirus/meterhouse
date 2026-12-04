@@ -71,5 +71,5 @@ h3 + *, select + * { margin-top: 8px; }
 .try select + * { margin: 0; }
 h3 + p { margin: 2px 0 8px; }
 .try { display: flex; gap: 8px; }
-.answer { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--accent-wash); }
+.answer { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius); background: var(--fill-2); }
 </style>

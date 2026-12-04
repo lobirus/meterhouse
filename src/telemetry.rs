@@ -163,6 +163,8 @@ fn span(r: &Record, people: bool) -> Value {
         ("meterhouse.team", json!(c.team)),
         ("meterhouse.project", json!(c.project)),
         ("meterhouse.tags", json!(r.tags)),
+        ("gen_ai.conversation.id", json!(r.session)),
+        ("gen_ai.agent.name", json!(r.app)),
         ("user.email", if people { c.email.clone().into() } else { Value::Null }),
     ];
     json!({

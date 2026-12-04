@@ -21,6 +21,7 @@ export const metrics = {
   seats: { title: 'Subscription value', value: (u) => u.seat_value_nanousd, type: 'money', adds: true },
   requests: { title: 'Requests', value: (u) => u.requests, type: 'count', adds: true },
   tokens: { title: 'Tokens', value: tokens, type: 'count', adds: true },
+  each: { title: 'Cost per request', value: (u) => share(u.cost_nanousd + u.seat_value_nanousd, u.requests), type: 'price', more: 'worse', adds: false },
   errors: { title: 'Error rate', value: (u) => share(u.errors, u.requests), type: 'percent', more: 'worse', adds: false },
   cached: { title: 'Input from cache', value: cached, type: 'percent', more: 'better', adds: false },
   typical: { title: 'Typical time', value: (u) => u.p50_ms, type: 'time', more: 'worse', adds: false },
@@ -29,9 +30,20 @@ export const metrics = {
 export type MetricId = keyof typeof metrics
 
 export const nothing: Usage = {
-  requests: 0, errors: 0, input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0, cost_nanousd: 0,
+  requests: 0, errors: 0, input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0, parts: [], cost_nanousd: 0,
   seat_value_nanousd: 0, unpriced: 0, p50_ms: 0, p95_ms: 0, first_byte_ms: null, last_used_at: '',
 }
+
+/** Ways to split tokens that every request has. */
+export const pieces: Record<string, { title: string; of: (u: Usage) => Record<string, number> }> = {
+  kind: { title: 'Kind of token', of: (u) => ({ Input: u.input_tokens, 'Read from cache': u.cache_read_tokens, 'Written to cache': u.cache_write_tokens, Output: u.output_tokens }) },
+  part: {
+    title: 'What they were for',
+    of: (u) => ({ ...filled(u.parts), Answers: u.output_tokens, 'Not known': Math.max(0, tokens(u) - u.output_tokens - u.parts.reduce((a, b) => a + b, 0)) }),
+  },
+}
+/** What an input is made of. */
+export const filled = (parts: number[]) => ({ Instructions: parts[0] ?? 0, 'Tool definitions': parts[1] ?? 0, 'Tool results': parts[2] ?? 0, Messages: parts[3] ?? 0 })
 
 /** Columns about usage, for any grid whose rows have some. */
 export function usageColumns<R>(usage: (row: R) => Usage | undefined, shown: string[], suffix = ''): Column<R>[] {
@@ -56,7 +68,7 @@ export function usageColumns<R>(usage: (row: R) => Usage | undefined, shown: str
     column('slowest', 'Slowest 5%', 'time', (u) => u.p95_ms, false, 115),
     column('first', 'First words', 'time', (u) => u.first_byte_ms, false, 115),
     column('unpriced', 'Without a price', 'number', (u) => u.unpriced, true, 130),
-    column('last', 'Last request', 'date', (u) => u.last_used_at, false, 170),
+    column('last', 'Last request', 'date', (u) => u.last_used_at, false, 135),
   ]
 }
 
@@ -84,10 +96,10 @@ export function bucketTitle(name: string, step: Step, long = false): string {
   return long && step === 'week' ? `Week of ${day}` : day
 }
 
-// Each name keeps its colour while the page is open, whatever is filtered or sorted.
-const colours: Record<string, (string | undefined)[]> = {}
+// Each name keeps its grey while the page is open, whatever is filtered or sorted.
+const greys: Record<string, (string | undefined)[]> = {}
 export function colourSlots(by: string, names: string[]): number[] {
-  const slots = (colours[by] ??= Array(7).fill(undefined))
+  const slots = (greys[by] ??= Array(5).fill(undefined))
   for (const name of names) {
     if (slots.includes(name)) continue
     const free = slots.findIndex((holder) => holder === undefined)

@@ -56,9 +56,10 @@ export function useReport() {
   const now = ref(new Date())
   const period = computed(() => readPeriod(filters.one('period'), filters.one('from'), filters.one('to'), now.value))
   const lists: [string, string][] = [
+    ['outcome', 'Result'], ['error', 'Problem'], ['model', 'Model'], ['asked', 'Asked for'], ['provider', 'Provider'],
     ...(is('user') ? [] : [['user', 'Person'] as [string, string]]),
     ...(is('admin', 'viewer') ? [['team', 'Team'] as [string, string]] : []),
-    ['project', 'Project'], ['provider', 'Provider'], ['model', 'Model'], ['key', 'Key'], ['tag', 'Tag'], ['billing', 'Billing'], ['api', 'API'], ['outcome', 'Result'], ['error', 'Problem'],
+    ['project', 'Project'], ['key', 'Key'], ['app', 'App'], ['session', 'Conversation'], ['tag', 'Tag'], ['billing', 'Billing'], ['api', 'API'],
   ]
   const amounts: [string, string, string, number][] = [
     ['min_cost', 'Cost at least', '$', 1e9], ['min_tokens', 'Tokens at least', '', 1], ['min_duration', 'Time at least', 'seconds', 1000],

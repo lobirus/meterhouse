@@ -14,7 +14,9 @@ use crate::{
     people::{self, Role, Scope},
     report::{self, Filter, UsageRow},
     routing::{self, Pick},
-    server, settings, sign_in,
+    server, settings,
+    shape::When,
+    sign_in,
     store::{KeySettings, Store},
 };
 
@@ -148,6 +150,9 @@ pub enum Route {
         /// With --pick balance, how much each target gets, such as 3,1
         #[arg(long, value_delimiter = ',')]
         weights: Vec<u32>,
+        /// What each target goes first for, such as any,pictures,long
+        #[arg(long, value_delimiter = ',')]
+        when: Vec<When>,
         /// Try the next target after this many seconds without an answer
         #[arg(long)]
         timeout: Option<u64>,
@@ -284,8 +289,8 @@ pub async fn run(command: Command, path: &Path, store: Store) -> Result<()> {
                 println!("{name:<16} {}", route.targets.join(", "));
             }
         }
-        Command::Route(Route::Set { name, targets, pick, weights, timeout }) => {
-            settings::set_route(&store, path, &name, &routing::Route { targets, pick, weights, timeout }).await?
+        Command::Route(Route::Set { name, targets, pick, weights, when, timeout }) => {
+            settings::set_route(&store, path, &name, &routing::Route { targets, pick, weights, when, timeout }).await?
         }
         Command::Route(Route::Remove { name }) => settings::set_route(&store, path, &name, &routing::Route::default()).await?,
         Command::Settings(Settings::List) => {

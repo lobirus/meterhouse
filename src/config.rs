@@ -36,6 +36,8 @@ pub struct Config {
     pub routes: BTreeMap<String, Route>,
     /// Routes set in meterhouse.toml, so the console cannot change them.
     pub file_routes: BTreeSet<String>,
+    /// Models whose price was set in the console.
+    pub own_prices: BTreeSet<(String, String)>,
     pub rules: Vec<Rule>,
     /// Where days, weeks and months start.
     pub time_zone: String,
@@ -78,6 +80,7 @@ struct File {
     rules: Vec<Rule>,
     time_zone: Option<String>,
     keep_days: Option<i64>,
+    check_updates: Option<bool>,
     #[serde(default)]
     email: toml::Table,
     #[serde(default)]
@@ -118,7 +121,7 @@ pub enum Billing {
 }
 
 /// Dollars per million tokens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Price {
     pub input: f64,
     pub output: f64,
@@ -127,7 +130,7 @@ pub struct Price {
     pub cache_write_1h: Option<f64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tier {
     pub min_prompt_tokens: i64,
     #[serde(flatten)]
@@ -372,6 +375,8 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
         }
     }
 
+    let priced = saved.providers.iter().filter_map(|(name, p)| Some((name, p.settings.get("models")?.as_table()?)));
+    let own_prices = priced.flat_map(|(name, models)| models.keys().map(|model| (name.clone(), model.clone()))).collect();
     let mut providers = BTreeMap::new();
     for (name, table) in tables {
         // Rules tell tools from models by this.
@@ -418,6 +423,7 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
     general.extend(secrets.get("METERHOUSE_URL").or(file.public_url).map(|v| ("public_url".into(), v.into())));
     general.extend(secrets.get("METERHOUSE_TIME_ZONE").or(file.time_zone).map(|v| ("time_zone".into(), v.into())));
     general.extend(file.keep_days.map(|v| ("keep_days".into(), v.into())));
+    general.extend(file.check_updates.map(|v| ("check_updates".into(), v.into())));
     let sections = [("general", general), ("email", file.email), ("sso", file.sso), ("alerts", file.alerts), ("export", file.export), ("archive", file.archive)];
     let file_options: toml::Table = sections.into_iter().map(|(name, section)| (name.into(), section.into())).collect();
     let written = merge(saved.options.clone(), file_options.clone());
@@ -428,7 +434,7 @@ fn parse(text: &str, secrets: &Secrets, saved: &Saved) -> Result<Config> {
         "" => format!("http://{}", listen.replace("0.0.0.0", "localhost")),
         url => url.into(),
     };
-    Ok(Config { listen, https: file.https, public_url, providers, routes, file_routes, rules, time_zone, options, written, file_options })
+    Ok(Config { own_prices, listen, https: file.https, public_url, providers, routes, file_routes, rules, time_zone, options, written, file_options })
 }
 
 pub fn is_built_in(name: &str) -> bool {

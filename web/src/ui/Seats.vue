@@ -73,7 +73,7 @@ const setup = (seat: Subscription) => {
       </template>
 
       <template v-else-if="pending[seat.name]">
-        <p>Approve code <strong class="mono">{{ pending[seat.name]!.code }}</strong> and pick the team that has your subscription. The page may call Meterhouse an unknown app.</p>
+        <p>Approve code <strong class="number">{{ pending[seat.name]!.code }}</strong> and pick the team that has your subscription. The page may call Meterhouse an unknown app.</p>
         <div class="actions"><a class="button main" :href="pending[seat.name]!.link" target="_blank" rel="noopener">Open the sign-in page</a></div>
         <p class="quiet">Signed in to that account in another browser or profile? Paste the link there:</p>
         <Copy :text="pending[seat.name]!.link" label="Copy link" />
@@ -85,7 +85,7 @@ const setup = (seat: Subscription) => {
           <div v-for="(limit, name) in limits[seat.name]!" :key="name">
             <dt>{{ names[name] ?? name }}</dt>
             <dd>{{ limit.percent }}% used</dd>
-            <div class="meter"><div :class="{ high: limit.percent >= 90 }" :style="{ width: `${Math.min(limit.percent, 100)}%` }" /></div>
+            <span class="meter"><i :class="limit.percent >= 100 ? 'bad' : limit.percent >= 80 ? 'warn' : ''" :style="{ width: `${Math.min(limit.percent, 100)}%` }" /></span>
           </div>
         </dl>
         <p class="status good">Signed in</p>
@@ -119,7 +119,5 @@ section { display: grid; gap: 14px; }
 .limits { display: grid; gap: 12px; }
 .limits > div { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
 dd { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.meter { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--accent-wash); overflow: hidden; }
-.meter div { height: 100%; border-radius: 4px; background: var(--accent); }
-.meter .high { background: var(--bad); }
+.meter { grid-column: 1 / -1; }
 </style>

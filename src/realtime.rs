@@ -21,6 +21,7 @@ use crate::{
     rules::{self, Rule, Ticket, What},
     server::{Api, App, authenticate, error},
     store::{Caller, Outcome},
+    shape::Shape,
 };
 
 /// Browsers cannot send headers, so the key comes as the name of a protocol.
@@ -37,7 +38,7 @@ pub async fn handle(app: Arc<App>, only: Option<String>, model: String, mut head
         Err((status, message)) => return refuse(status, &message),
     };
     let config = app.config();
-    let mut targets = match resolve(&app, &config, only.as_deref(), &model, false, None) {
+    let mut targets = match resolve(&app, &config, only.as_deref(), &model, false, None, &Shape::default()) {
         Ok(targets) => targets,
         Err(message) => return refuse(StatusCode::NOT_FOUND, &message),
     };

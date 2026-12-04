@@ -28,6 +28,7 @@ use crate::{
     routing::{Target, provider, resolve},
     rules::{self, Limit, Measure, Rule, Then, Ticket, What},
     server::{Api, App, authenticate, claude_login, error, error_json, own_sign_in},
+    shape::{self, Shape},
     sign_in, sse,
     store::{Caller, Kept, Outcome, Record, hash},
     translate::{chat_to_messages, messages_to_chat, responses_to_chat::{self, Tools}},
@@ -75,7 +76,8 @@ pub struct Call {
     /// What the provider must not see. It goes back into the answer.
     pub hidden: Hidden,
     /// These also check the answer.
-    pub guards: Vec<Guard>,
+    pub guards: Vec<(String, Guard)>,
+    shape: Shape,
     cache: Option<(Vec<u8>, Duration, Option<Meaning>)>,
     pub keep_days: Option<i32>,
     pub running: Option<Ticket>,
@@ -120,9 +122,7 @@ async fn numbers(app: &Arc<App>, caller: &Caller, model: &str, text: &str) -> Op
 
 /// A number that stays the same throughout a conversation, if the client says which one it is.
 fn session(caller: &Caller, headers: &HeaderMap) -> Option<u64> {
-    let named = ["x-session-id", "session_id", "x-session-affinity", "x-opencode-session", "x-claude-code-session-id"];
-    let id = named.iter().find_map(|name| headers.get(*name))?;
-    let hash = hash(&format!("{} {}", caller.key_id, String::from_utf8_lossy(id.as_bytes())));
+    let hash = hash(&format!("{} {}", caller.key_id, shape::session(headers)?));
     Some(u64::from_be_bytes(hash[..8].try_into().expect("a hash is longer")))
 }
 
@@ -145,6 +145,9 @@ pub fn new_record(caller: Caller, api: Api, headers: &HeaderMap, requested: &str
         cost_nanousd: None,
         cached: false,
         kept: None,
+        app: shape::app(headers),
+        session: shape::session(headers),
+        parts: None,
         trace: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(String::from),
         first_byte_ms: None,
         duration_ms: 0,
@@ -185,7 +188,8 @@ pub async fn answer(
     let config = app.config();
     let has_claude_login = claude_login(&headers).is_some();
     let session = session(&caller, &headers);
-    let mut targets = match resolve(&app, &config, only.as_deref(), &requested, has_claude_login, session) {
+    let shape = Shape::read(&fields);
+    let mut targets = match resolve(&app, &config, only.as_deref(), &requested, has_claude_login, session, &shape) {
         Ok(targets) => targets,
         Err(message) => return error(api, StatusCode::NOT_FOUND, &message),
     };
@@ -196,6 +200,7 @@ pub async fn answer(
     record.streamed = field("stream") == Some(Value::Bool(true));
     record.tags.extend(prompt.map(|p| format!("prompt:{p}")));
     let mut call = Call::new(app.clone(), api, record);
+    call.shape = shape;
     call.client_usage = field("stream_options").is_some_and(|o| o["include_usage"] == true);
 
     let rules: Vec<&Rule> = config.rules.iter().filter(|r| r.is_for(&call.record.caller)).collect();
@@ -208,7 +213,7 @@ pub async fn answer(
     if checked && !api.is_form() {
         let covering = rules.iter().filter(|r| targets.iter().any(|t| r.covers(&requested, t)));
         for (rule, guard) in covering.clone().filter_map(|r| Some((r, if let What::Guard(g) = &r.what { Some(g) } else { None }?))) {
-            if let Err((status, message)) = call.check(guard, &mut body).await {
+            if let Err((status, message)) = call.check(&rule.title, guard, &mut body).await {
                 let title = if rule.title.is_empty() { String::new() } else { format!(" ({})", rule.title) };
                 return call.refuse(status, "guardrail", &format!("{message}{title}"));
             }
@@ -601,6 +606,7 @@ impl Call {
             client_usage: false,
             hidden: Hidden::default(),
             guards: vec![],
+            shape: Shape::default(),
             cache: None,
             keep_days: None,
             running: None,
@@ -608,10 +614,11 @@ impl Call {
     }
 
     /// Looks through the request. What has to be hidden is replaced in `body`.
-    pub async fn check(&mut self, guard: &Guard, body: &mut Bytes) -> Result<(), Refusal> {
+    pub async fn check(&mut self, title: &str, guard: &Guard, body: &mut Bytes) -> Result<(), Refusal> {
         let mut json: Value = serde_json::from_slice(body).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         let found = guard::look(guard, &mut json, &mut self.hidden);
         if !found.is_empty() {
+            self.acted(title);
             match guard.then {
                 Act::Hide => *body = json.to_string().into(),
                 Act::Note => self.note(&found),
@@ -619,7 +626,7 @@ impl Call {
             }
         }
         if guard.answers {
-            self.guards.push(guard.clone());
+            self.guards.push((title.into(), guard.clone()));
         }
         let new = guard::new_text(&json);
         let mut refused = None;
@@ -644,6 +651,9 @@ impl Call {
                 refused = Some(verdict["reason"].as_str().unwrap_or("This request is not allowed").into());
             }
         }
+        if refused.is_some() {
+            self.acted(title);
+        }
         match refused {
             Some(reason) if guard.then == Act::Stop => Err((StatusCode::BAD_REQUEST, reason)),
             Some(_) => {
@@ -658,6 +668,14 @@ impl Call {
         self.record.tags.extend(found.iter().map(|kind| format!("found:{}", kind.to_lowercase())));
         self.record.tags.sort();
         self.record.tags.dedup();
+    }
+
+    /// Marks the request, so people can see what a guardrail did.
+    pub fn acted(&mut self, title: &str) {
+        let tag = format!("guardrail:{title}");
+        if !title.is_empty() && !self.record.tags.contains(&tag) {
+            self.record.tags.push(tag);
+        }
     }
 
     /// Ends a request that gets no answer from a provider.
@@ -704,8 +722,11 @@ impl Call {
             self.record.outcome = Outcome::Ok;
         }
         let mut changed = false;
-        for guard in std::mem::take(&mut self.guards).iter().filter(|_| !failed) {
+        for (title, guard) in std::mem::take(&mut self.guards).iter().filter(|_| !failed) {
             let found = guard::look(guard, &mut json, &mut self.hidden.clone());
+            if !found.is_empty() {
+                self.acted(title);
+            }
             match guard.then {
                 _ if found.is_empty() => {}
                 Act::Hide => changed = true,
@@ -983,8 +1004,11 @@ impl Call {
             let mut blocked = false;
             if !waiting.is_empty() {
                 let (events, mut jsons): (Vec<_>, Vec<_>) = waiting.into_iter().unzip();
-                for guard in &guards {
+                for (title, guard) in &guards {
                     let found = guard::look_at_stream(guard, provider_api, &mut jsons, &mut self.hidden.clone());
+                    if !found.is_empty() {
+                        self.acted(title);
+                    }
                     match guard.then {
                         Act::Note if !found.is_empty() => self.note(&found),
                         Act::Stop if !found.is_empty() => blocked = true,
@@ -1038,7 +1062,8 @@ impl Call {
 
     /// Records the request. `sent` and `received` are what the provider saw and said.
     pub fn finish(self, sent: Bytes, received: Bytes) {
-        let Self { app, api, started, mut record, keep_days, .. } = self;
+        let Self { app, api, started, mut record, keep_days, shape, .. } = self;
+        record.parts = record.usage.input.and_then(|_| shape.split(record.usage.prompt()));
         record.duration_ms = started.elapsed().as_millis() as i32;
         let config = app.config();
         // The provider can be removed while it is still answering.

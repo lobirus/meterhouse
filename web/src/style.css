@@ -1,38 +1,43 @@
+/* One accent, green, for links, focus and the series that matters. Everything else is grey, and colour means state. */
 :root {
   color-scheme: light dark;
-  --page: light-dark(#f2f4f7, #0c1118);
-  --surface: light-dark(#fff, #151c26);
-  --sunken: light-dark(#f7f8fa, #111822);
-  --hover: light-dark(#f3f6fb, #1b2431);
-  --line: light-dark(#dfe3ea, #273140);
-  --line-2: light-dark(#bcc5d1, #3d4a5d);
-  --ink: light-dark(#141d2b, #e6ebf2);
-  --ink-2: light-dark(#475467, #a5b1c2);
-  --ink-3: light-dark(#667386, #8290a4);
-  --accent: light-dark(#1a5fc7, #6ea8f7);
-  --accent-wash: light-dark(#e9f1fd, #182a44);
-  --accent-line: light-dark(#b4cff5, #2f4f7c);
-  --button: light-dark(#1a5fc7, #2f6fd6);
-  --bar: light-dark(#0f1c30, #0a1019);
-  --good: light-dark(#137a3e, #56c785);
-  --warn: light-dark(#8f5a00, #e2aa4a);
-  --bad: light-dark(#b42318, #f28b82);
-  --shadow: 0 8px 28px light-dark(rgb(15 28 48 / 0.16), rgb(0 0 0 / 0.5));
-  --radius: 4px;
-  --mono: 'IBM Plex Mono', ui-monospace, monospace;
-  /* Chart colours, in an order that stays readable with colour blindness. */
-  --s0: light-dark(#a3adba, #5d6a7c);
-  --s1: light-dark(#257de0, #338ced);
-  --s2: light-dark(#f47230, #e76624);
-  --s3: light-dark(#00b894, #00a888);
-  --s4: light-dark(#f2a600, #d28e05);
-  --s5: light-dark(#ee7fac, #e24d8b);
-  --s6: light-dark(#008a17, #0aac23);
-  --s7: light-dark(#6a4ce2, #9887ef);
-  font: 400 13px/1.5 'IBM Plex Sans', system-ui, sans-serif;
+  --page: light-dark(#fafafa, #0a0a0a);
+  --surface: light-dark(#fff, #111);
+  --fill: light-dark(#f4f4f5, #18181b);
+  --fill-2: light-dark(#ebebed, #27272a);
+  --line: light-dark(#e4e4e7, #27272a);
+  --line-2: light-dark(#d4d4d8, #3f3f46);
+  --ink: light-dark(#0a0a0a, #fafafa);
+  --ink-2: light-dark(#52525b, #a1a1aa);
+  /* Too faint for text on a fill. */
+  --ink-3: light-dark(#71717a, #8b8b94);
+  /* The main button and the current page. */
+  --solid: light-dark(#0a0a0a, #fafafa);
+  --solid-2: light-dark(#27272a, #e4e4e7);
+  --on-solid: light-dark(#fafafa, #0a0a0a);
+  --accent: light-dark(#15803d, #22c55e);
+  --mark: light-dark(#16a34a, #22c55e);
+  --good: light-dark(#15803d, #22c55e);
+  --warn: light-dark(#b45309, #f59e0b);
+  --bad: light-dark(#dc2626, #f87171);
+  --backdrop: light-dark(rgb(10 10 10 / 0.32), rgb(0 0 0 / 0.6));
+  --radius: 6px;
+  --radius-s: 4px;
+  --mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --ease: 120ms cubic-bezier(0.2, 0, 0, 1);
+  /* The other series of a chart, and what is left of them. */
+  --s0: light-dark(#ececee, #27272a);
+  --s1: light-dark(#27272a, #e4e4e7);
+  --s2: light-dark(#63636c, #a1a1aa);
+  --s3: light-dark(#93939c, #71717a);
+  --s4: light-dark(#b6b6be, #52525b);
+  --s5: light-dark(#d4d4d8, #3f3f46);
+  font: 400 13px/1.5 'Geist Variable', system-ui, sans-serif;
   color: var(--ink);
   background: var(--page);
   -webkit-font-smoothing: antialiased;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
 }
 /* As rules, because the build replaces light-dark() with something an inline style cannot change. */
 :root[data-theme='light'] { color-scheme: light; }
@@ -42,15 +47,19 @@
 body { margin: 0; }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-h1 { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
-h2 { font-size: 14px; font-weight: 600; line-height: 1.4; }
-h3 { font-size: 13px; font-weight: 600; }
-a { color: var(--accent); text-underline-offset: 3px; }
+h1, h2, h3 { font-weight: 600; text-wrap: balance; }
+h1 { font-size: 20px; line-height: 1.3; letter-spacing: -0.015em; }
+h2 { font-size: 14px; line-height: 1.4; }
+h3 { font-size: 13px; }
+p { text-wrap: pretty; }
+a { color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
+a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-code, pre, .mono { font-family: var(--mono); font-size: 12px; }
+code, pre { font-family: var(--mono); font-size: 12px; }
 .quiet { color: var(--ink-2); }
 .faint { color: var(--ink-3); }
 .small { font-size: 12px; }
+.number { font-variant-numeric: tabular-nums; }
 
 /* Buttons and fields */
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -59,75 +68,96 @@ textarea { resize: vertical; }
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--radius);
   background: var(--surface); color: var(--ink); font-weight: 500; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background var(--ease), border-color var(--ease);
 }
-.button:hover { background: var(--hover); }
+.button:hover { background: var(--fill); text-decoration: none; }
+.button:active, .button[aria-expanded='true'], .button[aria-pressed='true'] { background: var(--fill-2); }
 .button:disabled { opacity: 0.45; cursor: default; }
-.button.main { background: var(--button); border-color: var(--button); color: #fff; }
-.button.main:hover { filter: brightness(1.1); }
+.button.main { background: var(--solid); border-color: var(--solid); color: var(--on-solid); }
+.button.main:hover { background: var(--solid-2); border-color: var(--solid-2); }
 .button.danger { color: var(--bad); }
 .button.square { width: 32px; padding: 0; }
-.icon { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }
-.icon:hover { background: var(--hover); color: var(--ink); }
+.button svg { flex: none; color: var(--ink-2); }
+.button.main svg { color: inherit; }
+.icon { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; transition: background var(--ease), color var(--ease); }
+.icon:hover { background: var(--fill); color: var(--ink); }
 .icon:disabled { opacity: 0.3; }
-.icon[aria-pressed='true'] { color: var(--accent); }
+.icon[aria-pressed='true'] { background: var(--fill-2); color: var(--ink); }
 .link { padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; text-underline-offset: 3px; }
 .link:hover { text-decoration: underline; }
-.field { display: grid; gap: 4px; }
+.field { display: grid; gap: 6px; }
 .field > span { font-weight: 500; }
 .field small { color: var(--ink-2); font-size: 12px; }
 label.check { display: flex; gap: 8px; align-items: baseline; }
 label.check small { display: block; color: var(--ink-2); font-size: 12px; }
 input:not([type='checkbox'], [type='radio']), select, textarea {
   width: 100%; min-height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface);
+  transition: border-color var(--ease);
 }
-input[type='checkbox'] { width: 14px; height: 14px; margin: 0; accent-color: var(--button); vertical-align: middle; }
+:is(input, select, textarea):hover:enabled { border-color: var(--ink-3); }
+:is(input:not([type='checkbox'], [type='radio']), select, textarea):focus-visible { border-color: var(--accent); outline-offset: -1px; }
+input[type='checkbox'], input[type='radio'] { width: 14px; height: 14px; margin: 0; accent-color: var(--solid); vertical-align: middle; }
 .form input[type='checkbox'] { margin-right: 4px; }
+input[type='search']::-webkit-search-cancel-button { appearance: none; }
 textarea { padding: 6px 10px; }
-input::placeholder, textarea::placeholder { color: var(--ink-3); }
-input:disabled { background: var(--sunken); color: var(--ink-3); }
+input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
+:is(input, select, textarea):disabled { background: var(--fill); color: var(--ink-2); cursor: default; }
 select {
-  appearance: none; padding-right: 26px; text-overflow: ellipsis;
-  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23748296' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;
+  appearance: none; padding-right: 28px; text-overflow: ellipsis; cursor: pointer;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%2385858e' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
 }
 .form { display: grid; gap: 16px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .actions.end { justify-content: flex-end; }
 .error { color: var(--bad); }
 /* A choice in a menu */
-.item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; text-align: left; cursor: pointer; }
-.item:hover { background: var(--hover); }
+.item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-s); background: none; text-align: left; cursor: pointer; }
+.item:hover, .item:focus-visible { background: var(--fill); }
 .item small { margin-left: auto; color: var(--ink-3); }
 
 /* Pages */
-.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; min-height: 32px; margin-bottom: 14px; }
-.head p { color: var(--ink-2); margin-top: 2px; max-width: 640px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; min-height: 32px; margin-bottom: 16px; }
+.head p { color: var(--ink-2); margin-top: 4px; max-width: 640px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .panel.padded { padding: 16px; }
-.empty { padding: 40px 20px; text-align: center; color: var(--ink-2); }
+.empty { padding: 48px 24px; text-align: center; color: var(--ink-2); }
 .empty h2 { color: var(--ink); margin-bottom: 4px; }
-.empty .button { margin-top: 14px; }
+.empty .button { margin-top: 16px; }
 
 /* State is always a word, with a coloured dot beside it. */
-.status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-.status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.status { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
 .status.good::before { background: var(--good); }
 .status.warn::before { background: var(--warn); }
 .status.bad::before { background: var(--bad); }
 small.good { color: var(--good); }
 small.bad { color: var(--bad); }
 
-.tabs { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
-.tabs button { display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; border: 0; background: var(--surface); color: var(--ink-2); font-weight: 500; cursor: pointer; }
-.tabs button + button { border-left: 1px solid var(--line-2); }
-.tabs button[aria-pressed='true'] { background: var(--accent-wash); color: var(--accent); }
+.tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--fill); }
+.tabs button { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border: 0; border-radius: var(--radius-s); background: none; color: var(--ink-2); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background var(--ease), color var(--ease); }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-pressed='true'] { background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); color: var(--ink); }
+
+/* How much of something is used, read off a scale. */
+.meter { --ticks: var(--line-2); position: relative; display: block; min-width: 40px; height: 10px; }
+.meter, .meter > i {
+  background:
+    repeating-linear-gradient(90deg, var(--ticks) 0 1px, #0000 1px 4px) bottom / 100% 6px no-repeat,
+    repeating-linear-gradient(90deg, var(--ticks) 0 1px, #0000 1px 20px);
+}
+.meter > i { --ticks: var(--ink); position: absolute; inset: 0 auto 0 0; max-width: 100%; border-right: 2px solid var(--ticks); }
+.meter > .warn { --ticks: var(--warn); }
+.meter > .bad { --ticks: var(--bad); }
 
 .notice {
   position: fixed; z-index: 30; inset: auto 16px 20px; width: fit-content; max-width: 560px; margin: 0 auto; padding: 10px 16px;
-  border-radius: var(--radius); background: var(--bar); color: #fff; box-shadow: var(--shadow);
+  border-radius: var(--radius); background: var(--solid); color: var(--on-solid);
 }
 
 @media (max-width: 720px) {
-  input:not([type='checkbox'], [type='radio']), select { min-height: 40px; font-size: 16px; }
-  .button, .item { min-height: 40px; }
-  .button.square { width: 40px; }
+  input:not([type='checkbox'], [type='radio']), select { min-height: 44px; font-size: 16px; }
+  .button, .item { min-height: 44px; }
+  .button.square { width: 44px; }
+  .tabs button { min-height: 38px; }
 }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

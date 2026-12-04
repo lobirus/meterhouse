@@ -37,13 +37,13 @@ attempt(load)
 const status = (p: Person) => (p.disabled_at ? 'Disabled' : p.joined ? 'Active' : 'Not joined yet')
 const tone = (p: Person) => (p.disabled_at ? 'bad' : p.joined ? 'good' : '')
 const columns: Column<Row>[] = [
-  { id: 'email', title: 'Person', value: (p) => p.email, width: 240 },
-  { id: 'role', title: 'Role', value: (p) => label(p.role), width: 120, filter: true },
-  { id: 'team', title: 'Team', value: (p) => p.team, width: 140, filter: true },
+  { id: 'email', title: 'Person', value: (p) => p.email, width: 215 },
+  { id: 'role', title: 'Role', value: (p) => label(p.role), width: 110, filter: true },
+  { id: 'team', title: 'Team', value: (p) => p.team, width: 110, filter: true },
   { id: 'status', title: 'Status', value: status, width: 130, filter: true },
-  { id: 'keys', title: 'Keys', type: 'number', value: (p) => p.keys, width: 75, total: true },
+  { id: 'keys', title: 'Keys', type: 'number', value: (p) => p.keys, width: 65, total: true },
   ...usageColumns<Row>((p) => p.usage, ['cost', 'seats', 'requests', 'last'], ' (30d)'),
-  { id: 'created_at', title: 'Added', type: 'date', value: (p) => p.created_at, width: 170, hidden: true },
+  { id: 'created_at', title: 'Added', type: 'date', value: (p) => p.created_at, width: 135, hidden: true },
 ]
 
 const show = (email: string, made: { link: string; sent: boolean }) => (link.value = { email, url: location.origin + made.link, sent: made.sent })

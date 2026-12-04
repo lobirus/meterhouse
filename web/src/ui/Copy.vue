@@ -25,6 +25,6 @@ async function copy() {
 </template>
 
 <style scoped>
-.copy { display: flex; align-items: start; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); }
+.copy { display: flex; align-items: start; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--page); }
 pre { flex: 1; min-width: 0; margin: 0; padding: 7px 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

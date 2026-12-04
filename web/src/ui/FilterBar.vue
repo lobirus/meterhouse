@@ -3,10 +3,12 @@ import { ListFilter, Search, X } from '@lucide/vue'
 import { computed, nextTick, ref } from 'vue'
 import { label, useFilters } from '../filters'
 import type { Field, Option } from '../grid'
-import { attempt } from '../state'
+import { attempt, state } from '../state'
+import Facet from './Facet.vue'
 import Menu from './Menu.vue'
 
-const props = defineProps<{ fields: Field[]; placeholder?: string }>()
+/** With many filters, they are in a column beside the page instead of in a menu. */
+const props = defineProps<{ fields: Field[]; placeholder?: string; column?: boolean }>()
 const filters = useFilters()
 const menu = ref<InstanceType<typeof Menu>>()
 const field = ref<Field>()
@@ -48,7 +50,14 @@ const clear = () => filters.set(Object.fromEntries(['search', ...props.fields.ma
     <label class="search">
       <Search :size="15" /><input type="search" :value="filters.one('search')" :placeholder="placeholder ?? 'Search'" aria-label="Search" @input="search(($event.target as HTMLInputElement).value)" />
     </label>
-    <Menu v-if="fields.length" ref="menu" @open="field = undefined">
+    <button v-if="column" type="button" class="button" :aria-pressed="!!state.preferences.filters" @click="state.preferences.filters = !state.preferences.filters"><ListFilter :size="15" />Filters</button>
+    <Teleport v-if="column && state.preferences.filters" defer to="#filters">
+      <aside aria-label="Filters">
+        <div class="top"><h2>Filters</h2><button v-if="active.length" type="button" class="link" @click="clear">Clear</button><button type="button" class="icon" aria-label="Close the filters" title="Close" @click="state.preferences.filters = false"><X :size="16" /></button></div>
+        <Facet v-for="f in fields" :key="f.id" :field="f" />
+      </aside>
+    </Teleport>
+    <Menu v-if="fields.length && !column" ref="menu" @open="field = undefined">
       <template #button><ListFilter :size="15" />Filter</template>
       <template #default="{ close }">
         <template v-if="field">
@@ -72,7 +81,7 @@ const clear = () => filters.set(Object.fromEntries(['search', ...props.fields.ma
       </template>
     </Menu>
     <span v-for="f in active" :key="f.id" class="chip">
-      <button type="button" @click="pick(f)">{{ f.title }}: <strong>{{ summary(f) }}</strong></button>
+      <button type="button" @click="column ? (state.preferences.filters = true) : pick(f)">{{ f.title }}: <strong>{{ summary(f) }}</strong></button>
       <button type="button" :aria-label="`Remove the ${f.title} filter`" @click="filters.set({ [f.id]: undefined })"><X :size="13" /></button>
     </span>
     <button v-if="active.length > 1" type="button" class="link" @click="clear">Clear all</button>
@@ -84,10 +93,13 @@ const clear = () => filters.set(Object.fromEntries(['search', ...props.fields.ma
 .search { position: relative; }
 .search svg { position: absolute; top: calc(50% - 8px); left: 9px; color: var(--ink-3); pointer-events: none; }
 .search input { width: 220px; padding-left: 30px; }
-.chip { display: inline-flex; align-items: center; min-height: 32px; border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--accent-wash); }
+.chip { display: inline-flex; align-items: center; min-height: 32px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--fill-2); }
 .chip button { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 10px; border: 0; background: none; cursor: pointer; }
 .chip button + button { padding: 0 8px 0 4px; color: var(--ink-2); }
 .chip strong { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+aside { width: 240px; height: 100%; padding: 20px 12px 32px 16px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--page); }
+.top { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 8px; }
+.top h2 { margin-right: auto; }
 .pick { display: grid; gap: 2px; width: 280px; max-width: 100%; }
 .pick > input { margin: 4px 0; }
 .head2 { display: flex; justify-content: space-between; padding: 6px 8px 2px; }
@@ -95,5 +107,6 @@ const clear = () => filters.set(Object.fromEntries(['search', ...props.fields.ma
 .item small { margin-left: auto; padding-left: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .amount { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
 p { padding: 8px; }
+@media (max-width: 860px) { aside { width: 100vw; border: 0; } }
 @media (max-width: 720px) { .search input { width: 100%; } .search { flex: 1 1 150px; } }
 </style>

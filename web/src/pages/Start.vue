@@ -50,6 +50,6 @@ const createKey = () => attempt(async () => {
 
 <style scoped>
 .steps { display: flex; gap: 24px; margin-bottom: 20px; color: var(--ink-3); font-weight: 500; }
-.steps [aria-current] { color: var(--accent); }
+.steps [aria-current] { color: var(--ink); }
 .key { max-width: 680px; }
 </style>

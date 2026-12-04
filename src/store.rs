@@ -94,6 +94,11 @@ pub struct Record {
     pub cached: bool,
     /// For rules that keep the text.
     pub kept: Option<Kept>,
+    /// The program that asked, and its conversation.
+    pub app: Option<String>,
+    pub session: Option<String>,
+    /// Input tokens by what they were for. See src/shape.rs.
+    pub parts: Option<Vec<i64>>,
     /// The `traceparent` the client sent.
     pub trace: Option<String>,
     pub first_byte_ms: Option<i32>,
@@ -246,8 +251,8 @@ impl Store {
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO requests (started_at, key_id, user_id, project_id, tags, api, requested_model, provider,
                 model, billing, streamed, status, outcome, error, attempts, input_tokens, cache_read_tokens,
-                cache_write_tokens, output_tokens, cost_nanousd, first_byte_ms, duration_ms, team_id, cached)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id",
+                cache_write_tokens, output_tokens, cost_nanousd, first_byte_ms, duration_ms, team_id, cached, app, session, parts)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING id",
         )
         .bind(r.started_at)
         .bind(r.caller.key_id)
@@ -280,6 +285,9 @@ impl Store {
         .bind(r.duration_ms)
         .bind(r.caller.team_id)
         .bind(r.cached)
+        .bind(&r.app)
+        .bind(&r.session)
+        .bind(&r.parts)
         .fetch_one(&mut *tx)
         .await?;
         if let Some(kept) = &r.kept {

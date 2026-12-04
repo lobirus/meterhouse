@@ -23,6 +23,7 @@ mod rules;
 mod scim;
 mod seal;
 mod server;
+mod shape;
 mod shared;
 mod settings;
 mod sign_in;
@@ -31,6 +32,7 @@ mod sso;
 mod store;
 mod telemetry;
 mod translate;
+mod update;
 mod usage;
 
 use std::{sync::Arc, time::Duration};
@@ -72,7 +74,7 @@ async fn serve(files: Files, store: impl AsyncFnOnce() -> Result<Store>) -> Resu
     let (ready, models_ready) = tokio::sync::oneshot::channel();
     let background = tokio::spawn({
         let app = app.clone();
-        async move { tokio::join!(ModelList::refresh_forever(&app, ready), app.reload_forever(), notify::watch_forever(&app), telemetry::export_forever(&app, traces), archive::save_forever(&app)) }
+        async move { tokio::join!(ModelList::refresh_forever(&app, ready), app.reload_forever(), notify::watch_forever(&app), update::watch_forever(&app), telemetry::export_forever(&app, traces), archive::save_forever(&app)) }
     });
     // Early requests wait for the model lists, but one unreachable provider cannot hold up the rest.
     let _ = tokio::time::timeout(Duration::from_secs(5), models_ready).await;

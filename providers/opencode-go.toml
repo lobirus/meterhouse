@@ -8,6 +8,7 @@ sign_in_url = "https://opencode.ai/console/auth"
 limits_url = "/v1/usage"
 billing = "seat"
 forward_headers = ["user-agent", "x-opencode-session", "x-claude-code-session-id", "session_id", "session-id", "conversation_id"]
+models_dev = "opencode-go"
 
 [endpoints]
 chat = "/openai/v1/chat/completions"
