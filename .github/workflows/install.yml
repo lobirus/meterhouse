@@ -1,4 +1,4 @@
-# Installs the published downloads the way the README says, also over the version before.
+# Installs what is published the way the README says: the downloads, also over the version before, and the Helm chart.
 name: install
 on:
   workflow_dispatch:
@@ -39,3 +39,13 @@ jobs:
           curl -fsSL "$from/latest/download/install.sh" | $sudo sh -s -- --uninstall
           if curl -fs http://127.0.0.1:4100/healthz || command -v meterhouse; then exit 1; fi
         env: { GH_TOKEN: "${{ github.token }}" }
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          kind create cluster --wait 2m
+          helm install meterhouse "oci://ghcr.io/$GITHUB_REPOSITORY_OWNER/charts/meterhouse" -n meterhouse --create-namespace \
+            --set host=ai.example.com --wait --timeout 5m || { kubectl -n meterhouse get pods; kubectl -n meterhouse logs deploy/meterhouse --tail 20; exit 1; }
+          kubectl -n meterhouse exec deploy/meterhouse -- meterhouse --version
+          kubectl -n meterhouse exec deploy/meterhouse -- meterhouse setup | grep -q 'ai.example.com/setup#'

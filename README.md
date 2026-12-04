@@ -47,8 +47,7 @@ With your own domain, HTTPS is set up for you: `DOMAIN=ai.example.com docker com
 **Kubernetes**, with [these settings](install/helm/values.yaml):
 
 ```sh
-git clone https://github.com/lobirus/meterhouse && cd meterhouse
-helm install meterhouse install/helm -n meterhouse --create-namespace --set host=ai.example.com
+helm install meterhouse oci://ghcr.io/lobirus/charts/meterhouse -n meterhouse --create-namespace --set host=ai.example.com
 ```
 
 ## Set up
