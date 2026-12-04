@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.3.0 (4 December 2026)
 
 - **Budgets and limits** for teams, people, projects and keys, in dollars, tokens or requests. **Allowed and blocked models.**
 - **Guardrails** hide personal data and secrets from providers, or stop requests by words, a policy or a service of your own.
@@ -14,10 +14,12 @@
 - Email through SMTP or Postmark, alerts to Slack, Teams and Discord, and weekly or monthly reports.
 - Prometheus metrics, OpenTelemetry traces, and a copy of all requests in S3 or similar storage, for data warehouses.
 - Prompts that apps use by name, and a page to compare models.
-- Keys can expire, and can manage Meterhouse through its [API](docs/api.md).
+- Keys can expire, and can manage Meterhouse through its [API](https://github.com/lobirus/meterhouse/blob/v0.3.0/docs/api.md).
 - **HTTPS** with a free certificate, or your own. On Ubuntu, add `--https ai.example.com` to the install command.
-- Settings and secrets can come from [Vault, Consul or etcd](docs/settings.md).
+- Settings and secrets can come from [Vault, Consul or etcd](https://github.com/lobirus/meterhouse/blob/v0.3.0/docs/settings.md).
 - Ready-made Docker images, and a Helm chart for Kubernetes.
+
+To upgrade, run the install command again. Keys, usage and settings stay.
 
 ## 0.2.0 (3 December 2026)
 
