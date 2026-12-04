@@ -30,6 +30,8 @@ const RESULTS: usize = 2;
 const MESSAGES: usize = 3;
 /// A picture is far longer as text than in tokens.
 const PICTURE: usize = 4000;
+/// A picture can be in the result of a tool, in a message. Nobody needs more than that.
+const DEEPEST: usize = 3;
 
 #[derive(Debug, Default)]
 pub struct Shape {
@@ -60,7 +62,7 @@ impl Shape {
         length(TOOLS, ["tools", "functions"]);
         for name in ["messages", "input", "prompt"] {
             if let Some(value) = fields.get(name) {
-                shape.add_all(value, MESSAGES);
+                shape.add_all(value, MESSAGES, 0);
             }
         }
         #[derive(Deserialize)]
@@ -76,14 +78,14 @@ impl Shape {
     }
 
     /// A text, or a list of messages or of what is in one.
-    fn add_all(&mut self, value: &RawValue, part: usize) {
+    fn add_all(&mut self, value: &RawValue, part: usize, depth: usize) {
         match serde_json::from_str::<Vec<&RawValue>>(value.get()) {
-            Ok(items) => items.into_iter().for_each(|item| self.add(item, part)),
+            Ok(items) => items.into_iter().for_each(|item| self.add(item, part, depth)),
             Err(_) => self.parts[part] += value.get().len(),
         }
     }
 
-    fn add(&mut self, value: &RawValue, part: usize) {
+    fn add(&mut self, value: &RawValue, part: usize, depth: usize) {
         let length = value.get().len();
         let Ok(item) = serde_json::from_str::<Item>(value.get()) else { return self.parts[part] += length };
         let (kind, role) = (item.kind.unwrap_or_default(), item.role.unwrap_or_default());
@@ -96,9 +98,9 @@ impl Shape {
         if ["image", "image_url", "input_image"].contains(&kind.as_ref()) {
             self.pictures = true;
             self.parts[part] += length.min(PICTURE);
-        } else if let Some(content) = item.content.filter(|c| c.get().starts_with('[')) {
+        } else if let Some(content) = item.content.filter(|c| c.get().starts_with('[') && depth < DEEPEST) {
             self.parts[part] += length - content.get().len();
-            self.add_all(content, part);
+            self.add_all(content, part, depth + 1);
         } else {
             self.parts[part] += length;
         }
@@ -192,6 +194,12 @@ mod tests {
         assert!(shape(json!({"input": "why?", "reasoning": {"effort": "high"}})).is(When::Thinking));
         assert!(shape(json!({"input": "why?"})).is(When::Short));
         assert!(Shape::default().split(5).is_none());
+    }
+
+    #[test]
+    fn a_request_can_be_nested_deeply() {
+        let deep = format!(r#"{{"messages": {}"hi"{}}}"#, r#"[{"content":"#.repeat(200_000), "}]".repeat(200_000));
+        assert!(Shape::read(&serde_json::from_str(&deep).unwrap()).is(When::Long));
     }
 
     #[test]

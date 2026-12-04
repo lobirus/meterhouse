@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.4.0 (4 December 2026)
 
 - **New look** for the console, calmer and with more room for numbers.
 - See usage by app and conversation, and what fills the input of requests: instructions, tools, their results or messages.
@@ -9,6 +9,8 @@
 - Models show how much they can read, what they understand and when they came out. Set a price of your own for any of them.
 - Requests that a guardrail changed or stopped are marked, and rules show how often they acted.
 - Administrators are told about new versions. Turn it off under Settings.
+
+To upgrade, run the install command again. Keys, usage and settings stay.
 
 ## 0.3.0 (4 December 2026)
 
